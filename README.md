@@ -60,6 +60,14 @@ device on the LAN can open the dashboard at
 > Windows Firewall may block port 8080 — add an inbound rule for
 > TCP 8080 if other devices cannot connect.
 
+## Laptop only (no cloud)
+
+Set `CLOUD_SYNC=0` in `.env` and restart the service. The dashboard, the full
+history (`solis_history.db`), alerts and the grid switch all run on the laptop.
+Nothing is sent to or read from Supabase, and the hosted site stops updating.
+Remove the line to turn the cloud copy back on; readings taken in between stay
+on the laptop only.
+
 ## Cloud / Vercel Deployment
 
 The website can be hosted online on **Vercel** and accessed from

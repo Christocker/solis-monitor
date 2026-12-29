@@ -99,6 +99,13 @@ INVERTER_EFFICIENCY = float(os.environ.get("INVERTER_EFFICIENCY", "0.93"))
 SERVER_HOST = "0.0.0.0"     # all interfaces so other devices on the LAN can connect
 SERVER_PORT = 8080
 
+# --- Cloud copy (Supabase) and remote commands from the hosted site ----------
+# CLOUD_SYNC=0 keeps everything on this laptop: nothing is sent to or read
+# from Supabase, even when its URL and key are set.
+CLOUD_SYNC_ENABLED = os.environ.get("CLOUD_SYNC", "1").strip().lower() not in (
+    "0", "false", "no", "off",
+)
+
 # --- Grid-control relay (SONOFF MINIR4 through Home Assistant) --------------
 # The relay switches the grid charger. It is driven from the inverter's own
 # battery SOC (the same value the dashboard shows), not a second SOC source.

@@ -18,7 +18,7 @@ from flask import jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 from .config import (
-    DEMO_MODE, SERVER_HOST, SERVER_PORT, POLL_INTERVAL, CONFIG,
+    CLOUD_SYNC_ENABLED, DEMO_MODE, SERVER_HOST, SERVER_PORT, POLL_INTERVAL, CONFIG,
     CO2_KG_PER_KWH, CO2_KG_PER_TREE_YEAR,
     BATTERY_RESERVE_SOC, INVERTER_EFFICIENCY,
 )
@@ -490,13 +490,15 @@ def create_app():
     # Reuse the dashboard's Modbus connection for the cloud sync
     # (the S2-WL-ST logger allows only ONE connection at a time).
     if not DEMO_MODE:
-        cloud_sync.start_syncer(modbus_layer.reader)
+        if CLOUD_SYNC_ENABLED:
+            cloud_sync.start_syncer(modbus_layer.reader)
         alerts.start_alerts()
         start_lifetime_worker()
         # Grid-control relay: only in real mode, and only when configured.
         sonoff_controller.set_soc_provider(_sonoff_soc)
         sonoff_controller.start()
         # Website relay commands (Supabase queue -> HA), if Supabase is set up.
-        relay_cloud_sync.start()
+        if CLOUD_SYNC_ENABLED:
+            relay_cloud_sync.start()
 
     return app
