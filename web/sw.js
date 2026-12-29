@@ -3,7 +3,7 @@
    deploy that changes JS/CSS without touching sw.js still refreshes.
    Supabase data is deliberately NOT cached: it is private to the signed-in
    user and must disappear when the device is locked. */
-const VERSION = "20261229b";
+const VERSION = "20261229c";
 const CACHE = "solis-" + VERSION;
 const SHELL = [
     "./", "./index.html", "./history", "./history.html",
@@ -12,6 +12,8 @@ const SHELL = [
     "./css/style.css?v=" + VERSION,
     "./css/history.css?v=" + VERSION,
     "./config.js?v=" + VERSION,
+    "./js/ui.js?v=" + VERSION,
+    "./js/live.js?v=" + VERSION,
     "./js/auth.js?v=" + VERSION,
     "./js/common.js?v=" + VERSION,
     "./js/dashboard.js?v=" + VERSION,
@@ -56,8 +58,16 @@ self.addEventListener("fetch", (e) => {
     if (req.method !== "GET") return;
     const url = new URL(req.url);
 
-    if (url.origin === location.origin) {
-        // App shell: network-first, fall back to the cached copy offline.
+    // Files whose address carries the version never change: use the copy.
+    // (config.js is edited by hand, so it always comes from the network.)
+    const fixed = (url.search === "?v=" + VERSION && !url.pathname.endsWith("/config.js"))
+        || /\/(fonts|icons)\//.test(url.pathname);
+    if (url.origin === location.origin && fixed) {
+        e.respondWith(
+            caches.match(req).then((hit) => hit || fetch(req).then((res) => putIfOk(req, res)))
+        );
+    } else if (url.origin === location.origin) {
+        // Pages: network-first, fall back to the cached copy offline.
         e.respondWith(
             fetch(req).then((res) => putIfOk(req, res))
                 .catch(() => caches.match(req, { ignoreSearch: true }))

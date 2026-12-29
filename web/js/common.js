@@ -602,21 +602,6 @@ function buildSnapshot(row, sysInfo) {
     };
 }
 
-// Update the sidebar global status + demo badge.
-function updateGlobalStatus(snapshot) {
-    const el = document.getElementById("global-status");
-    if (!el) return;
-    if (!snapshot) {
-        el.innerHTML = '<span class="dot dot-error"></span><span>Offline</span>';
-        return;
-    }
-    if (snapshot.system && snapshot.system.online) {
-        el.innerHTML = '<span class="dot dot-ok"></span><span>System online</span>';
-    } else {
-        el.innerHTML = '<span class="dot dot-error"></span><span>Offline</span>';
-    }
-}
-
 // Human-readable age, e.g. "12s ago".
 function ageText(seconds) {
     if (seconds == null || isNaN(seconds)) return "";
@@ -640,7 +625,7 @@ function updateLastUpdate(snapshot) {
         ? snapshot.system.data_ts_unix : null;
     if (ts != null) {
         const age = Date.now() / 1000 - ts;
-        el.textContent = "Updated " + ageText(age);
+        setText(el, "Updated " + ageText(age));
         el.title = snapshot.timestamp || "";
         el.classList.toggle("age-stale", age > 30);
         el.classList.toggle("age-warn", age > 10 && age <= 30);
@@ -673,14 +658,15 @@ function setupTheme() {
         root.dataset.theme = theme;
         if (btn) btn.innerHTML = theme === "dark" ? sun : moon;
         const meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", theme === "dark" ? "#0b0b0d" : "#f5f5f7");
+        if (meta) meta.setAttribute("content", theme === "dark" ? "#000000" : "#f2f2f7");
         window.dispatchEvent(new Event("themechange"));
     }
     if (btn) {
         btn.addEventListener("click", () => {
             const next = root.dataset.theme === "dark" ? "light" : "dark";
             try { localStorage.setItem("theme", next); } catch (e) {}
-            apply(next);
+            if (document.startViewTransition) document.startViewTransition(() => apply(next));
+            else apply(next);
         });
     }
     const mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
@@ -693,7 +679,7 @@ function setupTheme() {
     }
     if (btn) btn.innerHTML = root.dataset.theme === "dark" ? sun : moon;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", root.dataset.theme === "dark" ? "#0b0b0d" : "#f5f5f7");
+    if (meta) meta.setAttribute("content", root.dataset.theme === "dark" ? "#000000" : "#f2f2f7");
 }
 
 document.addEventListener("DOMContentLoaded", setupTheme);

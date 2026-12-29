@@ -4,48 +4,47 @@
 {% block tab_system %}active{% endblock %}
 
 {% block topbar_right %}
-<span id="sys-last-update" class="last-update">Last update: --</span>
+<span id="sys-last-update" class="last-update"></span>
 {% endblock %}
 
 {% block content %}
 <header class="page-header">
-    <h1>System &amp; Diagnostics</h1>
-    <p class="subtitle">Inverter identity and register status</p>
+    <h1>System</h1>
 </header>
 
 <div class="cards">
     <section class="card">
-        <header class="card-header"><h2>System Information</h2></header>
+        <header class="card-header"><h2>Inverter</h2></header>
         <div class="info-table">
-            <div class="info-row"><span class="info-label">Inverter Model</span><span id="sys-model">--</span></div>
-            <div class="info-row"><span class="info-label">Serial Number</span><span id="sys-serial">--</span></div>
-            <div class="info-row"><span class="info-label">Protocol Version</span><span id="sys-protocol">--</span></div>
-            <div class="info-row"><span class="info-label">Product Model Code</span><span id="sys-product">--</span></div>
-            <div class="info-row"><span class="info-label">Connection</span><span id="sys-connection">--</span></div>
-            <div class="info-row"><span class="info-label">Last Successful Read</span><span id="sys-last-read">--</span></div>
-            <div class="info-row"><span class="info-label">Last Error</span><span id="sys-last-error">None</span></div>
+            <div class="info-row"><span class="info-label">Model</span><span id="sys-model">--</span></div>
+            <div class="info-row"><span class="info-label">Serial number</span><span id="sys-serial">--</span></div>
+            <div class="info-row"><span class="info-label">Protocol version</span><span id="sys-protocol">--</span></div>
+            <div class="info-row"><span class="info-label">Product code</span><span id="sys-product">--</span></div>
+            <div class="info-row"><span class="info-label">Status</span><span id="sys-connection">--</span></div>
+            <div class="info-row"><span class="info-label">Last good read</span><span id="sys-last-read">--</span></div>
+            <div class="info-row"><span class="info-label">Last error</span><span id="sys-last-error">None</span></div>
         </div>
     </section>
 
     <section class="card">
-        <header class="card-header"><h2>Modbus Connection</h2></header>
+        <header class="card-header"><h2>Connection</h2></header>
         <div class="info-table">
-            <div class="info-row"><span class="info-label">Data Source</span><span id="sys-host">--</span></div>
+            <div class="info-row"><span class="info-label">Address</span><span id="sys-host">--</span></div>
             <div class="info-row"><span class="info-label">Port</span><span id="sys-port">--</span></div>
-            <div class="info-row"><span class="info-label">Slave ID</span><span id="sys-slave">--</span></div>
+            <div class="info-row"><span class="info-label">Device ID</span><span id="sys-slave">--</span></div>
             <div class="info-row"><span class="info-label">Timeout</span><span id="sys-timeout">--</span></div>
-            <div class="info-row"><span class="info-label">Polling Interval</span><span id="sys-poll">--</span></div>
-            <div class="info-row"><span class="info-label">Read Errors</span><span id="sys-read-errors">--</span></div>
-            <div class="info-row"><span class="info-label">Connection Errors</span><span id="sys-conn-errors">--</span></div>
-            <div class="info-row"><span class="info-label">Register Reads (session)</span><span id="sys-total-reads">--</span></div>
+            <div class="info-row"><span class="info-label">Reads every</span><span id="sys-poll">--</span></div>
+            <div class="info-row"><span class="info-label">Read errors</span><span id="sys-read-errors">--</span></div>
+            <div class="info-row"><span class="info-label">Connection errors</span><span id="sys-conn-errors">--</span></div>
+            <div class="info-row"><span class="info-label">Register reads since start</span><span id="sys-total-reads">--</span></div>
         </div>
     </section>
 </div>
 
 <section class="panel">
     <header class="panel-header">
-        <h2>Latest Readings</h2>
-        <span class="panel-note">From live Modbus reads (in-memory)</span>
+        <h2>Live registers</h2>
+        <span class="panel-note">Read directly from the inverter</span>
     </header>
     <div class="table-wrap">
         <table class="diag-table">

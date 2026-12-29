@@ -7,10 +7,7 @@ function fieldValue(field) {
     return String(field.value);
 }
 
-function set(id, text) {
-    const el = document.getElementById(id);
-    if (el) el.textContent = text;
-}
+const set = setText;
 
 // Supabase stores only the decoded columns (raw registers are not synced),
 // so this table shows value/unit/scale/status — not raw hex/dec.
@@ -34,9 +31,8 @@ const DIAG_DEFS = [
 function renderDiagTable(row) {
     const tbody = document.getElementById("diag-rows");
     if (!tbody) return;
-    tbody.textContent = "";
-
     if (!row) {
+        tbody.textContent = "";
         const tr = document.createElement("tr");
         const td = document.createElement("td");
         td.colSpan = 5;
@@ -47,28 +43,16 @@ function renderDiagTable(row) {
         return;
     }
 
-    for (const [name, col, unit, scale, dp] of DIAG_DEFS) {
-        const v = row[col];
-        const ok = v != null && !Number.isNaN(Number(v));
-        const tr = document.createElement("tr");
-        const cell = (text) => {
-            const td = document.createElement("td");
-            td.textContent = text;
-            tr.appendChild(td);
-            return td;
-        };
-        cell(name);
-        cell(ok ? Number(v).toFixed(dp) : NORMAL_DASH);
-        cell(unit);
-        cell(String(scale));
-        const td = document.createElement("td");
-        const span = document.createElement("span");
-        span.className = "status-tag " + (ok ? "available" : "unavailable");
-        span.textContent = ok ? "OK" : "N/A";
-        td.appendChild(span);
-        tr.appendChild(td);
-        tbody.appendChild(tr);
-    }
+    fillTable(tbody, DIAG_DEFS.map(([name, col, unit, scale, dp]) => {
+        const ok = row[col] != null && !Number.isNaN(Number(row[col]));
+        return [
+            { text: name },
+            { text: ok ? Number(row[col]).toFixed(dp) : NORMAL_DASH },
+            { text: unit, cls: "unit" },
+            { text: scale, cls: "extra" },
+            { text: ok ? "OK" : "N/A", tag: ok ? "available" : "unavailable" },
+        ];
+    }));
 }
 
 let _busy = false;
@@ -89,16 +73,11 @@ async function loadSystem() {
         set("sys-product", fieldValue(sys.product_model));
         set("sys-connection", sys.online ? "Connected" : "Disconnected");
         set("sys-last-read", snapshot.timestamp || NORMAL_DASH);
-        // Error counters exist only on the laptop's Modbus reader and are not
-        // synced to Supabase, so this page cannot report them.
-        set("sys-last-error", NORMAL_DASH);
 
         renderDiagTable(row);
-        updateGlobalStatus(snapshot);
         updateLastUpdate(snapshot);
     } catch (err) {
         set("sys-connection", "Offline");
-        set("sys-last-error", "Cloud database unreachable");
         set("sys-last-read", NORMAL_DASH);
         const tbody = document.getElementById("diag-rows");
         if (tbody) {

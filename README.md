@@ -142,13 +142,19 @@ Pages:
   divided by `INVERTER_EFFICIENCY` (0.93) to turn an AC load into battery draw.
   The hosted site uses `BATTERY_CAPACITY_KWH` from `web/config.js` (or
   `system_info.battery_capacity_kwh` once the SQL is applied).
-- **History** — one large chart with tabs for power, energy, battery level,
-  panels, battery, grid and loads. Choose **Hour / Day / Week / Month / Year /
-  All**, step with the arrows, or click the date to pick one. Drag across the
-  chart to zoom (pinch on a phone); values follow the cursor or finger. In
-  **Energy**, clicking a bar opens that day or month. Totals sit below the
-  chart; averages, **CSV export** and a link to the view are under "All
-  measurements". Keys: arrows to step, `+` / `-` to zoom, `Esc` to reset.
+- **History** — one large chart that works like a trading chart: **drag** to
+  move through time, **scroll** (or pinch) to zoom at the cursor, drag the time
+  or value scale to stretch it, double-click to reset. Hover, or hold a finger,
+  to read values. Tabs switch between power, energy, battery level, panels,
+  battery, grid and loads; in **Energy**, clicking a bar opens that day or
+  month. Click the date to pick one. Totals sit below the chart; averages,
+  **CSV export** and a link to the view are under "All measurements". Keys:
+  arrows to move, `+` / `-` to zoom, `Esc` to reset.
+- **Shared design** — `css/style.css`, `css/history.css`, `js/ui.js`,
+  `js/live.js` and `js/history.js` are identical in `web/` and
+  `dashboard_app/static/`; `tests/test_site.py` fails if they drift. When you
+  change a file in `web/`, raise the version in `web/sw.js` and in every `?v=`,
+  because browsers keep versioned files.
 - **System** — system info, connection settings, register diagnostics table
 
 ## Data Logger (SQLite)

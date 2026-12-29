@@ -3,32 +3,31 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#f5f5f7">
+    <meta name="theme-color" content="#f2f2f7">
     <script>(function(){try{var s=localStorage.getItem("theme");var d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.dataset.theme=s||(d?"dark":"light");}catch(e){}})();</script>
+    <link rel="icon" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <script>addEventListener("pagereveal",function(e){if(e.viewTransition)document.documentElement.classList.add("vt")});</script>
+    <script type="speculationrules">{"prefetch":[{"where":{"selector_matches":".nav-link, .tab-link"},"eagerness":"moderate"}]}</script>
     <title>{% block title %}Solis Monitor{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
     <!-- Inline SVG sprite -->
     <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
-        <defs>
-            <linearGradient id="socGrad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#34c759"/>
-                <stop offset="100%" stop-color="#30b0c7"/>
-            </linearGradient>
-        </defs>
-        <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
-            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
-            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
-            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
-        </symbol>
         <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="20" x2="18" y2="10"/>
             <line x1="12" y1="20" x2="12" y2="4"/>
             <line x1="6" y1="20" x2="6" y2="14"/>
+        </symbol>
+        <symbol id="i-inverter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="4"/>
+            <path d="M7 12c1.7-4.5 3.3-4.5 5 0s3.3 4.5 5 0"/>
+        </symbol>
+        <symbol id="i-pylon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v3M4 7h16M6 12h12M10 5 6.5 22M14 5l3.500 17M8.200 14l8 7M15.800 14l-8 7"/>
         </symbol>
         <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/>
@@ -52,22 +51,10 @@
             <line x1="9" y1="11" x2="9" y2="13"/>
             <line x1="13" y1="11" x2="13" y2="13"/>
         </symbol>
-        <symbol id="i-zap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-        </symbol>
         <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 10.5 12 3l9 7.5"/>
             <path d="M5 9.5V21h14V9.5"/>
             <path d="M9 21v-6h6v6"/>
-        </symbol>
-        <symbol id="i-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2"/>
-            <line x1="3" y1="9" x2="21" y2="9"/>
-            <line x1="9" y1="21" x2="9" y2="9"/>
-        </symbol>
-        <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9"/>
-            <polyline points="12 7 12 12 15 14"/>
         </symbol>
         <symbol id="i-leaf" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M11 20A7 7 0 0 1 4 13c0-6 6-9 16-9 0 10-3 16-9 16z"/>
@@ -87,13 +74,13 @@
                 </div>
             </a>
             <nav class="site-nav">
-                <a href="/" class="nav-link {% block nav_dashboard %}{% endblock %}">
+                <a href="/" class="nav-link {% block nav_dashboard %}{% endblock %}"><i class="nav-pill"></i>
                     <svg aria-hidden="true" focusable="false"><use href="#i-home"/></svg><span>Dashboard</span>
                 </a>
-                <a href="/history" class="nav-link {% block nav_history %}{% endblock %}">
+                <a href="/history" class="nav-link {% block nav_history %}{% endblock %}"><i class="nav-pill"></i>
                     <svg aria-hidden="true" focusable="false"><use href="#i-chart"/></svg><span>History</span>
                 </a>
-                <a href="/system" class="nav-link {% block nav_system %}{% endblock %}">
+                <a href="/system" class="nav-link {% block nav_system %}{% endblock %}"><i class="nav-pill"></i>
                     <svg aria-hidden="true" focusable="false"><use href="#i-gear"/></svg><span>System</span>
                 </a>
             </nav>
@@ -108,11 +95,12 @@
     </main>
 
     <nav class="tab-bar">
-        <a href="/" class="tab-link {% block tab_dashboard %}{% endblock %}" aria-label="Dashboard"><svg aria-hidden="true" focusable="false"><use href="#i-home"/></svg><span>Dashboard</span></a>
-        <a href="/history" class="tab-link {% block tab_history %}{% endblock %}" aria-label="History"><svg aria-hidden="true" focusable="false"><use href="#i-chart"/></svg><span>History</span></a>
-        <a href="/system" class="tab-link {% block tab_system %}{% endblock %}" aria-label="System"><svg aria-hidden="true" focusable="false"><use href="#i-gear"/></svg><span>System</span></a>
+        <a href="/" class="tab-link {% block tab_dashboard %}{% endblock %}" aria-label="Dashboard"><i class="nav-pill"></i><svg aria-hidden="true" focusable="false"><use href="#i-home"/></svg><span>Dashboard</span></a>
+        <a href="/history" class="tab-link {% block tab_history %}{% endblock %}" aria-label="History"><i class="nav-pill"></i><svg aria-hidden="true" focusable="false"><use href="#i-chart"/></svg><span>History</span></a>
+        <a href="/system" class="tab-link {% block tab_system %}{% endblock %}" aria-label="System"><i class="nav-pill"></i><svg aria-hidden="true" focusable="false"><use href="#i-gear"/></svg><span>System</span></a>
     </nav>
 
+    <script src="{{ url_for('static', filename='js/ui.js') }}"></script>
     <script src="{{ url_for('static', filename='js/common.js') }}"></script>
     {% block scripts %}{% endblock %}
 </body>

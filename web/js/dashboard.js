@@ -4,353 +4,6 @@
    ============================================================ */
 
 let lastGood = null;
-let lastValues = {};
-
-function flash(el) {
-    if (!el) return;
-    // Throttle: 2 s polling makes 2-dp values jitter, so don't strobe.
-    const now = Date.now();
-    if (el._lastFlash && now - el._lastFlash < 1200) return;
-    el._lastFlash = now;
-    el.classList.remove("value-flash");
-    void el.offsetWidth;
-    el.classList.add("value-flash");
-    setTimeout(() => el.classList.remove("value-flash"), 600);
-}
-
-function setValue(id, text) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    if (el.textContent !== text && lastValues[id] !== undefined) flash(el);
-    lastValues[id] = text;
-    el.textContent = text;
-}
-
-function updateStatusBanner(snapshot) {
-    const pill = document.querySelector("#status-banner .status-pill");
-    const gridPill = document.getElementById("grid-status-pill");
-    const online = snapshot.system && snapshot.system.online;
-
-    if (online) {
-        pill.className = "status-pill pill-ok";
-        pill.innerHTML = '<span class="dot dot-ok"></span> SYSTEM ONLINE';
-    } else {
-        pill.className = "status-pill pill-error";
-        pill.innerHTML = '<span class="dot dot-error"></span> SYSTEM OFFLINE';
-    }
-
-    const connected = snapshot.grid && snapshot.grid.connected;
-    if (connected === true) {
-        gridPill.className = "status-pill pill-ok";
-        gridPill.innerHTML = '<span class="dot dot-ok"></span> GRID CONNECTED';
-    } else if (connected === false) {
-        gridPill.className = "status-pill pill-warn";
-        gridPill.innerHTML = '<span class="dot dot-warn"></span> GRID DISCONNECTED';
-    } else {
-        gridPill.className = "status-pill pill-muted";
-        gridPill.innerHTML = '<span class="dot dot-waiting"></span> GRID --';
-    }
-}
-
-function updateSolar(s) {
-    setValue("solar-power", renderField(s.power, 0));
-    setValue("pv1-voltage", renderField(s.pv1_voltage, 1));
-    setValue("pv1-current", renderField(s.pv1_current, 2));
-    setValue("pv2-voltage", renderField(s.pv2_voltage, 1));
-    setValue("pv2-current", renderField(s.pv2_current, 2));
-}
-
-function updateBattery(b) {
-    setValue("batt-soc", renderField(b.soc, 0));
-    setValue("batt-soh", renderField(b.soh, 0));
-    setValue("batt-voltage", renderField(b.voltage, 1));
-    setValue("batt-voltage-meta", renderField(b.voltage, 1));
-    setValue("batt-current", renderField(b.current, 2));
-    setValue("batt-power", renderField(b.power, 0));
-    const capOk = b.capacity_kwh && b.capacity_kwh.state === "available"
-        && b.capacity_kwh.value != null;
-    setValue("batt-capacity", capOk ? Number(b.capacity_kwh.value).toFixed(2) : NORMAL_DASH);
-    const socOk = b.soc && b.soc.state === "available" && b.soc.value != null;
-    const soc = socOk ? Number(b.soc.value) : 0;
-    const fill = document.getElementById("soc-ring-fill");
-    if (fill) {
-        const r = Number(fill.getAttribute("r")) || 41;
-        const circ = 2 * Math.PI * r;
-        fill.style.strokeDasharray = circ.toFixed(2);
-        fill.style.strokeDashoffset = (circ * (1 - Math.max(0, Math.min(100, soc)) / 100)).toFixed(2);
-        fill.style.stroke = !socOk ? "var(--text-tertiary)"
-            : (soc >= 50 ? "var(--battery)"
-               : (soc >= 20 ? "var(--warning)" : "var(--danger)"));
-    }
-    const dot = document.getElementById("soc-dot");
-    if (dot) {
-        dot.className = "dot " + (!socOk ? "dot-waiting"
-            : soc >= 50 ? "dot-ok" : (soc >= 20 ? "dot-warn" : "dot-error"));
-    }
-}
-
-/* ---- Battery runtime estimate ---- */
-// Time remaining is derived from the state of charge, the pack capacity and a
-// chosen consumption; it is an estimate, not a promise.
-let runtimeTouched = false;   // stop auto-filling the input once the user edits
-
-function formatRuntime(hours) {
-    if (hours == null || !isFinite(hours) || hours <= 0) return NORMAL_DASH;
-    const totalMin = Math.round(hours * 60);
-    if (totalMin < 1) return "<1m";
-    if (totalMin < 60) return totalMin + "m";
-    const h = Math.floor(totalMin / 60), m = totalMin % 60;
-    if (h >= 48) return Math.round(h / 24) + "d";
-    return m ? h + "h " + m + "m" : h + "h";
-}
-
-// usable kWh (at the battery terminals) / AC load. An AC load draws more from
-// the pack than it delivers, so divide by the inverter efficiency.
-function batteryRuntime(soc, capKwh, loadW, reserveSoc, eff) {
-    if (soc == null || capKwh == null || !(capKwh > 0)) return null;
-    if (!(loadW > 0)) return null;
-    return capKwh * Math.max(0, soc - reserveSoc) / 100 * eff / (loadW / 1000);
-}
-
-function updateRuntime(snapshot) {
-    const b = snapshot.battery || {};
-    const rt = snapshot.runtime || {};
-    const num = (f) => (f && f.state === "available" && f.value != null)
-        ? Number(f.value) : null;
-    const soc = num(b.soc);
-    const cap = num(b.capacity_kwh);
-    const load = num(snapshot.load && snapshot.load.power);
-    const battP = num(b.power);
-    const reserve = rt.reserve_soc != null ? Number(rt.reserve_soc) : 10;
-    const eff = rt.efficiency != null ? Number(rt.efficiency) : 0.93;
-
-    const input = document.getElementById("runtime-load");
-    if (input && !runtimeTouched && load != null) input.value = Math.round(load);
-    const raw = input ? input.value.trim() : "";
-    const loadW = (raw !== "" && isFinite(Number(raw))) ? Number(raw) : load;
-
-    setValue("batt-runtime", formatRuntime(batteryRuntime(soc, cap, loadW, reserve, eff)));
-
-    // Mirror the estimate in the energy-flow diagram, always at the live load.
-    const timeEl = document.getElementById("flow-batt-time");
-    if (timeEl) {
-        const charging = battP != null && battP < -20 && soc != null && soc < 100;
-        const autoHours = charging
-            ? cap * (100 - soc) / 100 / (Math.abs(battP) / 1000)
-            : batteryRuntime(soc, cap, load, reserve, eff);
-        if (autoHours == null) {
-            timeEl.textContent = NORMAL_DASH;
-            timeEl.classList.add("is-empty");
-        } else {
-            timeEl.textContent = formatRuntime(autoHours) + (charging ? " to full" : " left");
-            timeEl.classList.remove("is-empty");
-        }
-    }
-
-    const note = document.getElementById("batt-runtime-note");
-    if (!note) return;
-    if (cap == null) {
-        note.textContent = "Set BATTERY_CAPACITY_KWH in config.js";
-    } else if (battP != null && battP < -20 && soc != null && soc < 100) {
-        const toFull = cap * (100 - soc) / 100 / (Math.abs(battP) / 1000);
-        note.textContent = "Charging \u2014 full in " + formatRuntime(toFull);
-    } else if (!(loadW > 0)) {
-        note.textContent = "Enter a load to estimate";
-    } else if (soc != null && soc <= reserve) {
-        note.textContent = "At reserve (" + reserve + "%)";
-    } else {
-        note.textContent = "down to " + reserve + "% reserve (est.)";
-    }
-}
-
-function updateGrid(g) {
-    const p = (g.power && g.power.state === "available" && g.power.value != null)
-        ? Number(g.power.value) : null;
-    setValue("grid-power", p === null ? NORMAL_DASH : Math.abs(p).toFixed(0));
-    setValue("grid-voltage", renderField(g.voltage, 1));
-    setValue("grid-frequency", renderField(g.frequency, 2));
-    const connEl = document.getElementById("grid-connection");
-    if (connEl) {
-        if (g.connected === true) connEl.textContent = "Connected";
-        else if (g.connected === false) connEl.textContent = "Disconnected";
-        else connEl.textContent = NORMAL_DASH;
-    }
-    const label = document.getElementById("grid-status-text");
-    if (label) {
-        if (g.connected === false) label.textContent = "Grid Disconnected";
-        else if (p === null) label.textContent = "Grid Connected";
-        else if (p > 0) label.textContent = "Import from grid (est.)";
-        else if (p < 0) label.textContent = "Export to grid (est.)";
-        else label.textContent = "Balanced (est.)";
-    }
-}
-
-function updateLoad(l, snapshot) {
-    setValue("load-power", renderField(l.power, 0));
-    setValue("house-load", renderField(l.house_load, 0));
-    setValue("backup-load", renderField(l.backup_power, 0));
-    const source = document.getElementById("load-source");
-    if (source) source.textContent = "Total Load (House + Backup)";
-}
-
-function updateEnergy(e) {
-    setValue("stat-today-solar", renderField(e.today_solar, 1));
-    setValue("stat-today-consumption", renderField(e.today_consumption, 1));
-    setValue("stat-today-batt-charge", renderField(e.today_battery_charge, 1));
-    setValue("stat-today-batt-discharge", renderField(e.today_battery_discharge, 1));
-    setValue("stat-grid-import", renderField(e.grid_import, 1));
-    setValue("stat-grid-export", renderField(e.grid_export, 1));
-}
-
-function updateLifetime(e) {
-    setValue("stat-life-solar", renderField(e.lifetime_solar, 1));
-    setValue("stat-life-consumption", renderField(e.lifetime_consumption, 1));
-    setValue("stat-life-batt-charge", renderField(e.lifetime_battery_charge, 1));
-    setValue("stat-life-batt-discharge", renderField(e.lifetime_battery_discharge, 1));
-    renderCo2(e.co2_avoided);
-    if (e.first_record) {
-        const d = new Date(e.first_record * 1000).toLocaleDateString();
-        set("stat-life-since", d);
-        const note = document.getElementById("life-since");
-        if (note) {
-            note.textContent = "since " + d +
-                (e.source === "estimate" ? " \u00b7 estimate" : "");
-            if (e.source === "laptop") {
-                const updated = e.updated_at
-                    ? new Date(e.updated_at).toLocaleString() : "";
-                note.title = "Exact totals from the laptop" +
-                    (updated ? " \u00b7 updated " + updated : "");
-            } else if (e.source === "estimate") {
-                note.title = "Estimated from cloud history buckets";
-            } else {
-                note.title = "";
-            }
-        }
-    } else {
-        set("stat-life-since", NORMAL_DASH);
-        const note = document.getElementById("life-since");
-        if (note) { note.textContent = ""; note.title = ""; }
-    }
-}
-
-function renderCo2(co2) {
-    const valEl = document.getElementById("stat-co2");
-    if (!valEl) return;
-    const unitEl = document.getElementById("stat-co2-unit");
-    const subEl = document.getElementById("stat-co2-sub");
-    if (co2 && co2.state === "available" && co2.value != null) {
-        let v = Number(co2.value), unit = co2.unit || "kg";
-        if (v >= 1000) { v = v / 1000; unit = "t"; }
-        valEl.textContent = v.toFixed(unit === "t" ? 2 : 1);
-        if (unitEl) unitEl.textContent = unit;
-        if (subEl) subEl.textContent = (co2.trees != null)
-            ? "\u2248 " + Number(co2.trees).toFixed(co2.trees >= 10 ? 0 : 1) + " trees/yr"
-            : "";
-    } else {
-        valEl.textContent = NORMAL_DASH;
-        if (unitEl) unitEl.textContent = "kg";
-        if (subEl) subEl.textContent = "";
-    }
-}
-
-
-function updateAlerts(list) {
-    const el = document.getElementById("alert-strip");
-    if (!el) return;
-    if (!list || list.length === 0) { el.hidden = true; el.innerHTML = ""; return; }
-    el.hidden = false;
-    el.innerHTML = list.map((a) =>
-        '<span class="alert-chip ' + (a.severity || "warning") + '">' +
-        (a.message || a.key || "alert") + '</span>').join("");
-}
-
-function set(id, text) {
-    const el = document.getElementById(id);
-    if (el) el.textContent = text;
-}
-
-function updateFlow(snapshot) {
-    const s = snapshot.solar, b = snapshot.battery,
-          g = snapshot.grid, l = snapshot.load;
-
-    const pvPower = s.power && s.power.state === "available" ? Number(s.power.value) : null;
-    const battPower = b.power && b.power.state === "available" ? Number(b.power.value) : null;
-    const gridPower = g.power && g.power.state === "available" ? Number(g.power.value) : null;
-    const loadPower = l.power && l.power.state === "available" ? Number(l.power.value) : null;
-    const battCurrent = b.current && b.current.state === "available" ? Number(b.current.value) : null;
-    const gridConnected = snapshot.grid && snapshot.grid.connected;
-
-    setValue("flow-solar-w", pvPower === null ? "--" : pvPower.toFixed(0) + " W");
-    setValue("flow-load-w", loadPower === null ? "--" : loadPower.toFixed(0) + " W");
-    // Battery: positive = discharging (power out), negative = charging (power into battery).
-    setValue("flow-batt-w", battPower === null ? "--"
-        : (Math.round(Math.abs(battPower)) === 0 ? "0 W"
-           : (battPower > 0 ? "out " : "in ") + Math.abs(battPower).toFixed(0) + " W"));
-    const battSoc = b.soc && b.soc.state === "available" ? Number(b.soc.value) : null;
-    setValue("flow-batt-soc", battSoc === null ? "--" : battSoc.toFixed(0) + "%");
-
-    if (gridConnected === false) setValue("flow-grid-w", "DISCONNECTED");
-    else if (gridPower === null) setValue("flow-grid-w", "--");
-    else setValue("flow-grid-w", (gridPower >= 0 ? "imp " : "exp ") + Math.abs(gridPower).toFixed(0) + " W");
-
-    // ---- Connectors ----
-    // Each link has a fixed axis; energy flows toward its destination:
-    //   solar   : vertical, flows DOWN into the hub
-    //   grid    : vertical, import flows UP into the hub, export DOWN to grid
-    //   battery : horizontal (node sits left of the hub)
-    //   load    : horizontal (node sits right of the hub)
-    setLink("flow-solar-inv", "down", pvPower, "pv");
-    setLink("flow-inv-load", "right", loadPower, "load");
-
-    // Battery: positive power = discharging (battery -> hub, flows right),
-    // negative = charging (hub -> battery — the flow points AT the battery).
-    const battDir = battPower !== null ? Math.sign(battPower)
-                  : (battCurrent !== null ? Math.sign(battCurrent) : 0);
-    if (battPower === null && battCurrent === null) {
-        setLink("flow-batt-inv", "right", null, "batt");
-    } else if (battDir < 0) {
-        setLink("flow-batt-inv", "left", 1, "batt");     // charging -> INTO battery
-    } else if (battDir > 0) {
-        setLink("flow-batt-inv", "right", 1, "batt");    // discharging -> into hub
-    } else {
-        setLink("flow-batt-inv", "right", 0, "batt");    // idle -> plain line
-    }
-
-    // Grid.
-    if (gridConnected === false) {
-        setLink("flow-inv-grid", "up", null, "grid", "offline");
-    } else if (gridPower !== null && gridPower > 0) {
-        setLink("flow-inv-grid", "up", 1, "grid");       // import -> into hub
-    } else if (gridPower !== null && gridPower < 0) {
-        setLink("flow-inv-grid", "down", 1, "grid");     // export -> to grid
-    } else if (gridConnected === true) {
-        setLink("flow-inv-grid", "up", 0, "grid");       // connected, idle -> line
-    } else {
-        setLink("flow-inv-grid", "up", null, "grid");
-    }
-}
-
-// Draw one connector.
-//   direction : fixed axis + flow direction ("up" | "down" | "left" | "right")
-//   power     : null = unknown (faint line), 0 = idle (plain line),
-//               > 0 = flowing (animated dashes + comet + arrowhead)
-//   mode      : "offline" = faint dashed line (grid disconnected)
-function setLink(id, direction, power, colorClass, mode) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const link = el.querySelector(".flow-arrow");
-    if (!link) return;
-    link.className = "flow-arrow " + direction;
-    if (mode === "offline") {
-        link.classList.add("offline");
-    } else if (power === null) {
-        link.classList.add("line");          // unknown: keep the topology visible
-    } else if (power > 0) {
-        link.classList.add("active", colorClass);
-    } else {
-        link.classList.add("line");
-    }
-}
 
 // system_info is written once and never changes, so fetch it only once.
 let _sysInfo;
@@ -459,7 +112,7 @@ function relayRuleValues() {
         return { error: "SOC values must be between 0 and 100." };
     }
     if (on >= off) {
-        return { error: "OFF must be greater than ON." };
+        return { error: "Off must be higher than On." };
     }
     return { on: on, off: off };
 }
@@ -499,7 +152,7 @@ function updateRelayUI() {
         btn.setAttribute("aria-pressed", on ? "true" : "false");
         btn.setAttribute("aria-label", on ? "Turn grid control off" : "Turn grid control on");
     }
-    if (label) label.textContent = known ? (on ? "ON" : "OFF") : NORMAL_DASH;
+    if (label) label.textContent = known ? (on ? "On" : "Off") : NORMAL_DASH;
 
     const soc = document.getElementById("sonoff-soc");
     if (soc) soc.textContent = s.soc == null ? NORMAL_DASH : Math.round(Number(s.soc)) + "%";
@@ -570,7 +223,7 @@ async function relayPatchConfig(payload) {
         throw new Error("Rule settings need supabase/relay.sql");
     }
     if (text.includes("relay_config_rule_valid") || text.includes("check constraint")) {
-        throw new Error("OFF must be greater than ON");
+        throw new Error("Off must be higher than On");
     }
     throw new Error("HTTP " + res.status);
 }
@@ -664,7 +317,7 @@ async function relayToggle() {
     const want = relayStatus.state === "on" ? "off" : "on";
     // Energising the grid charger is worth one confirming tap; turning it off
     // is the safe direction and stays a single tap.
-    if (want === "on" && !confirm("Turn the grid charger ON?")) return;
+    if (want === "on" && !await askConfirm("Turn on the grid charger?", "The battery will charge from the grid.", "Turn on")) return;
 
     relayBusy = true;
     relayPending = want;
@@ -738,14 +391,7 @@ async function poll() {
         if (!snapshot) throw new Error("no data yet");
         anyError = false;
         updateStatusBanner(snapshot);
-        updateSolar(snapshot.solar);
-        updateBattery(snapshot.battery);
-        updateRuntime(snapshot);
-        updateGrid(snapshot.grid);
-        updateLoad(snapshot.load, snapshot);
-        updateFlow(snapshot);
-        updateGlobalStatus(snapshot);
-        updateLastUpdate(snapshot);
+        paintSnapshot(snapshot);
 
         // Relay state comes from the command queue (cached for 3 s inside).
         fetchRelayStatus().then(updateRelayUI).catch(() => {});
@@ -755,57 +401,13 @@ async function poll() {
         updateAlerts(sync && sync.active_alerts);
         if (!snapshot.system.online && sync && sync.last_sync_unix) {
             const syncAge = Date.now() / 1000 - sync.last_sync_unix;
-            const pill = document.querySelector("#status-banner .status-pill");
-            if (pill) {
-                if (syncAge > 180) {
-                    pill.className = "status-pill pill-error";
-                    pill.innerHTML = '<span class="dot dot-error"></span> LAPTOP OFFLINE \u2014 LAST UPLOAD ' + ageText(syncAge).toUpperCase();
-                } else {
-                    pill.className = "status-pill pill-warn";
-                    pill.innerHTML = '<span class="dot dot-warn"></span> INVERTER OFFLINE';
-                }
-            }
+            if (syncAge > 180) setPill("system-pill", "error", "Laptop offline, last upload " + ageText(syncAge));
+            else setPill("system-pill", "warn", "Inverter offline");
         }
     } catch (err) {
         anyError = true;
-        updateGlobalStatus(null);
-        // First load offline: fall back to the last reading cached locally.
-        if (!lastGood) {
-            try {
-                const cached = JSON.parse(localStorage.getItem("solis:last") || "null");
-                const snap = cached ? buildSnapshot(cached, _sysInfo || null) : null;
-                if (snap) {
-                    lastGood = snap;
-                    updateSolar(snap.solar);
-                    updateBattery(snap.battery);
-                    updateRuntime(snap);
-                    updateGrid(snap.grid);
-                    updateLoad(snap.load, snap);
-                    updateFlow(snap);
-                    updateLastUpdate(snap);
-                    const p = document.querySelector("#status-banner .status-pill");
-                    if (p) {
-                        p.className = "status-pill pill-warn";
-                        p.innerHTML = '<span class="dot dot-warn"></span> OFFLINE \u2014 LAST KNOWN DATA';
-                    }
-                    return;
-                }
-            } catch (e) { /* ignore */ }
-        }
-        const pill = document.querySelector("#status-banner .status-pill");
-        if (pill) {
-            pill.className = "status-pill pill-error";
-            pill.innerHTML = '<span class="dot dot-error"></span> NO DATA FROM CLOUD';
-        }
-        const gridPill = document.getElementById("grid-status-pill");
-        if (gridPill) {
-            gridPill.className = "status-pill pill-muted";
-            gridPill.innerHTML = '<span class="dot dot-waiting"></span> GRID --';
-        }
-        const gst = document.getElementById("grid-status-text");
-        if (gst) gst.textContent = "Grid --";
-        const gconn = document.getElementById("grid-connection");
-        if (gconn) gconn.textContent = NORMAL_DASH;
+        setPill("system-pill", lastGood ? "warn" : "error", lastGood ? "Offline, last known data" : "No data from the cloud");
+        setPill("grid-status-pill", "muted", "Grid unknown");
     } finally {
         pollBusy = false;
     }
@@ -904,16 +506,6 @@ function lifetimeFromBuckets(rows) {
     };
 }
 
-function updateLifetimeLoading() {
-    const ids = ["stat-life-solar", "stat-life-consumption",
-                 "stat-life-batt-charge", "stat-life-batt-discharge",
-                 "stat-life-since", "stat-co2"];
-    for (const id of ids) {
-        const el = document.getElementById(id);
-        if (el && (el.textContent === "--" || el.textContent === "")) el.textContent = "\u2026";
-    }
-}
-
 let lifetimeBusy = false;
 let lifetimeRetry = null;
 async function refreshLifetime() {
@@ -936,7 +528,6 @@ async function refreshLifetime() {
     } catch (e) { /* ignore */ }
 
     lifetimeBusy = true;
-    if (!cached) updateLifetimeLoading();
     try {
         let lifetime = null;
         const stats = await fetchLifetimeStats();
@@ -985,7 +576,7 @@ document.addEventListener("visibilitychange", () => {
     if (!document.hidden) { clearTimeout(pollTimer); pollCycle(); }
 });
 // Keep the "Updated Xs ago" label ticking between polls.
-setInterval(() => { if (lastGood) updateLastUpdate(lastGood); }, 1000);
+setInterval(() => { if (lastGood && !document.hidden) updateLastUpdate(lastGood); }, 1000);
 
 // Re-estimate immediately when the assumed consumption is edited.
 const runtimeInput = document.getElementById("runtime-load");
@@ -995,6 +586,12 @@ if (runtimeInput) {
         if (lastGood) updateRuntime(lastGood);
     });
 }
+
+// Show the last reading at once; the first poll replaces it.
+try {
+    const saved = buildSnapshot(JSON.parse(localStorage.getItem("solis:last") || "null"), null);
+    if (saved) { lastGood = saved; paintSnapshot(saved); }
+} catch (e) { /* nothing saved yet */ }
 
 fetchRelayStatus(true).then(updateRelayUI).catch(() => {});
 pollCycle();

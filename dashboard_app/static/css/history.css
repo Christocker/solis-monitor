@@ -9,14 +9,7 @@
     margin-bottom: 16px;
 }
 
-.segmented {
-    display: inline-flex;
-    gap: 2px;
-    padding: 4px;
-    background: var(--surface-pressed);
-    border-radius: var(--radius-pill);
-}
-.period-btn, .metric-btn, .round-btn, .pill-btn, .legend-chip {
+.period-btn, .metric-btn, .pill-btn, .legend-chip {
     font: inherit;
     font-size: 14px;
     font-weight: 600;
@@ -26,42 +19,33 @@
     border-radius: var(--radius-pill);
     cursor: pointer;
 }
-.period-btn { padding: 8px 16px; }
-.period-btn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-xs); }
+/* Quiet shortcuts under the chart. */
+.history-ranges { display: flex; }
+.period-btn { padding: 6px 10px; font-size: 13px; color: var(--text-tertiary); }
+.period-btn.active { color: var(--text); }
 
-.history-when { display: flex; align-items: center; gap: 8px; }
-.round-btn {
-    flex: none;
-    width: 40px;
-    height: 40px;
-    font-size: 20px;
-    line-height: 1;
-    color: var(--text);
-    background: var(--surface);
-    border-color: var(--hairline-strong);
-}
 .pill-btn {
     padding: 9px 16px;
     color: var(--text);
     background: var(--surface);
-    border-color: var(--hairline-strong);
+    border: 0;
+    box-shadow: var(--shadow-xs);
     white-space: nowrap;
+    transition: transform 0.25s var(--spring);
 }
-.pill-btn.primary { color: #fff; background: #0071e3; border-color: transparent; }
-.round-btn:disabled, .pill-btn:disabled { opacity: 0.35; cursor: default; }
 
 /* The whole label is the date button: a transparent date field covers it. */
 .history-date {
     position: relative;
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
-    min-width: 230px;
     min-height: 48px;
     padding: 4px 14px;
+    margin-left: -14px;
     border-radius: var(--radius-sm);
-    text-align: center;
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
 }
 .history-date:focus-within { outline: 2px solid var(--tint); }
@@ -78,9 +62,30 @@
 .history-subtitle { font-size: 12px; color: var(--text-tertiary); }
 
 .history-card { padding: 20px; margin-bottom: 16px; }
-.metric-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
-.metric-btn { padding: 8px 14px; }
-.metric-btn.active { color: var(--bg); background: var(--text); }
+.metric-tabs {
+    position: relative;
+    display: flex;
+    width: fit-content;
+    max-width: 100%;
+    margin-bottom: 16px;
+    padding: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: var(--track);
+    border-radius: var(--radius-pill);
+}
+.metric-tabs .thumb {
+    position: absolute;
+    left: 0;
+    top: 3px;
+    bottom: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--thumb);
+    box-shadow: var(--shadow-xs);
+    transition: transform 0.35s var(--glide), width 0.35s var(--glide);
+}
+.metric-btn { position: relative; flex: none; padding: 7px 14px; border: 0; transition: color 0.2s; }
+.metric-btn.active { color: var(--text); }
 
 .history-readout { min-height: 20px; font-size: 13px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .history-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
@@ -91,10 +96,13 @@
     padding: 7px 14px;
     font-weight: 500;
     font-size: 13px;
-    border-color: var(--hairline-strong);
+    border: 0;
+    background: var(--track);
+    transition: transform 0.25s var(--spring), opacity 0.2s;
 }
+.legend-chip:active, .pill-btn:active { transform: scale(0.96); }
 .legend-chip strong { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
-.legend-chip[aria-pressed="false"] { opacity: 0.55; border-style: dashed; }
+.legend-chip[aria-pressed="false"] { opacity: 0.5; }
 .legend-chip[aria-pressed="false"] strong { display: none; }
 .legend-swatch { width: 14px; border-top: 3px solid currentColor; border-radius: 2px; }
 .legend-swatch.dashed { border-top-style: dashed; }
@@ -102,12 +110,13 @@
 .history-chart-area {
     position: relative;
     height: clamp(280px, 48vh, 460px);
-    cursor: crosshair;
+    cursor: grab;
     touch-action: pan-y;
     user-select: none;
     -webkit-user-select: none;
     transition: opacity 0.15s;
 }
+.history-chart-area.dragging { cursor: grabbing; }
 .is-loading .history-chart-area { opacity: 0.4; }
 .history-message {
     position: absolute;
@@ -117,14 +126,14 @@
     align-items: center;
     justify-content: center;
     gap: 12px;
-    background: var(--surface);
     color: var(--text-secondary);
-    cursor: default;
+    pointer-events: none;       /* the chart underneath can still be dragged */
 }
+.history-message button { pointer-events: auto; }
 .history-message[hidden], .pill-btn[hidden] { display: none; }
 
-.history-tools { display: flex; align-items: center; gap: 8px; margin-top: 12px; min-height: 40px; }
-.history-hint { flex: 1; font-size: 12px; color: var(--text-tertiary); }
+.history-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin: 8px 0 0 -10px; }
+.history-hint { padding-left: 10px; font-size: 12px; color: var(--text-tertiary); }
 .for-touch { display: none; }
 
 .history-summary {
@@ -133,14 +142,15 @@
     gap: 12px;
     margin-bottom: 16px;
 }
-.history-summary .stat { background: var(--surface); }
+.history-summary .stat { background: var(--surface); box-shadow: var(--shadow); }
+.history-summary .stat-label { display: block; }
 .history-summary .stat-value { font-size: 20px; }
 
 .history-details { padding: 0 20px; }
 .history-details summary { padding: 18px 0; font-size: 14px; font-weight: 600; cursor: pointer; }
 .history-table-wrap { overflow-x: auto; }
 .history-details table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-.history-details th, .history-details td { padding: 9px 8px; text-align: right; border-top: 1px solid var(--hairline); white-space: nowrap; }
+.history-details th, .history-details td { padding: 9px 8px; text-align: right; border-top: 0.5px solid var(--hairline-strong); white-space: nowrap; }
 .history-details th:first-child { padding-left: 0; text-align: left; font-weight: 500; color: var(--text-secondary); }
 .history-details thead th { border-top: 0; font-size: 12px; font-weight: 500; color: var(--text-tertiary); }
 .history-note { margin: 12px 0; font-size: 12px; color: var(--text-tertiary); }
@@ -148,27 +158,25 @@
 
 @media (hover: hover) and (pointer: fine) {
     .period-btn:hover, .metric-btn:not(.active):hover { color: var(--text); }
-    .metric-btn:not(.active):hover, .legend-chip:hover, .history-date:hover,
-    .round-btn:hover:not(:disabled), .pill-btn:not(.primary):hover:not(:disabled) { background: var(--surface-pressed); }
+    .legend-chip:hover, .history-date:hover, .pill-btn:hover { background: var(--surface-pressed); }
 }
 @media (pointer: coarse) {
     .for-mouse { display: none; }
     .for-touch { display: inline; }
     .period-btn, .metric-btn, .pill-btn, .legend-chip { min-height: 44px; }
-    .round-btn { width: 44px; height: 44px; }
 }
 @media (max-width: 640px) {
     /* The tab bar already says History; give the space to the chart. */
     .history-header { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
-    .history-controls { gap: 8px; }
-    .segmented { display: flex; width: 100%; }
-    .period-btn { flex: 1; padding: 8px 0; }
-    .history-when { width: 100%; }
-    .history-date { flex: 1; min-width: 0; padding: 4px; }
+    .history-controls { flex-wrap: nowrap; gap: 8px; }
+    .history-date { min-width: 0; }
     .history-title { font-size: 16px; }
+    .history-tools { margin-left: 0; }
+    .history-ranges { width: 100%; }
+    .period-btn { flex: 1; padding: 6px 0; }
+    .history-hint { padding-left: 0; }
     .history-card { padding: 14px; }
-    .metric-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px 12px; padding: 0 14px; scrollbar-width: none; }
-    .metric-btn { flex: none; }
+    .metric-tabs { margin-bottom: 12px; }
     .history-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .legend-chip { flex-wrap: wrap; gap: 0 7px; padding: 6px 10px; border-radius: 12px; text-align: left; }
     .legend-chip strong { flex-basis: 100%; }

@@ -30,6 +30,7 @@ from . import alerts
 from . import sonoff
 from . import relay_cloud
 from . import access
+from . import delivery
 from . import lifetime
 
 # Grid-control relay (SONOFF MINIR4 through Home Assistant). The SOC provider
@@ -303,6 +304,7 @@ def create_app():
     # LAN access gate (MAC allowlist + password fallback), registered before
     # any route so it covers every page and API call.
     access.init_app(app)
+    delivery.init_app(app)
 
     @app.errorhandler(Exception)
     def _handle_error(e):

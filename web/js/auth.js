@@ -109,9 +109,14 @@ async function authRefresh() {
                 15000,
             );
             const data = await res.json().catch(() => null);
-            if (!res.ok || !data || !data.access_token) {
+            // Only a clear "no" from the server ends the session. A dropped
+            // connection or a server fault must not ask for the PIN again.
+            if ([400, 401, 403].includes(res.status)) {
                 clearAuth();
                 return false;
+            }
+            if (!res.ok || !data || !data.access_token) {
+                throw new Error("Could not renew the session");
             }
             saveAuth({
                 access_token: data.access_token,
@@ -119,9 +124,6 @@ async function authRefresh() {
                 expires_at: Date.now() + ((data.expires_in || 3600) * 1000),
             });
             return true;
-        } catch (e) {
-            clearAuth();
-            return false;
         } finally {
             _authRefreshPromise = null;
         }
@@ -133,8 +135,12 @@ async function authToken() {
     let current = loadAuth();
     if (!current || !current.refresh_token) return null;
     if (!current.expires_at || Date.now() > current.expires_at - 60000) {
-        const ok = await authRefresh();
-        if (!ok) return null;
+        try {
+            if (!await authRefresh()) return null;
+        } catch (e) {
+            // Offline: the current token may still be good for a moment.
+            if (!current.expires_at || Date.now() > current.expires_at) throw e;
+        }
         current = loadAuth();
     }
     return current ? current.access_token : null;
@@ -150,12 +156,13 @@ async function authReady() {
         redirectToLogin();
         return false;
     }
-    const token = await authToken();
-    if (!token) {
-        redirectToLogin();
-        return false;
+    try {
+        if (await authToken()) return true;
+    } catch (e) {
+        return false;                    // offline: stay on the page
     }
-    return true;
+    redirectToLogin();
+    return false;
 }
 
 async function authLogout() {
@@ -208,8 +215,8 @@ function authLockButton() {
         'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ' +
         'aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/>' +
         '<path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>';
-    btn.addEventListener("click", () => {
-        if (confirm("Lock this device? You will need the PIN again.")) {
+    btn.addEventListener("click", async () => {
+        if (await askConfirm("Lock this device?", "You will need the PIN to open it again.", "Lock")) {
             authLogout();
         }
     });

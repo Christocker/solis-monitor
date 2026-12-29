@@ -53,6 +53,25 @@ for (const [span, max] of [[300, 5], [3600, 9], [86400, 9], [7 * 86400, 9], [31 
 assert.deepStrictEqual(plain(T.ticks(at(2026, 11, 28), at(2026, 11, 29), 9)).values.map((v) => new Date(v * 1000).getHours()),
     [0, 3, 6, 9, 12, 15, 18, 21, 0]);
 
+// Labels stay on the same dates while the window is dragged.
+for (const span of [12, 20, 40, 100].map((d) => d * 86400)) {
+    const a = plain(T.ticks(now - span, now, 9)).values, b = plain(T.ticks(now - span + 86400, now + 86400, 9)).values;
+    assert.deepStrictEqual(b.filter((t) => t <= now), a.filter((t) => t >= now - span + 86400), `span ${span}`);
+}
+assert.strictEqual(plain(T.ticks(now - 3 * 86400, now, 9, "day")).unit, "day");
+
+// Zooming keeps the time under the cursor in place and respects the limits.
+const min = bounds.min, view = { start: now - 7200, end: now }, spot = now - 1800;
+const z = plain(T.zoom(view, 0.5, spot, min, now));
+near(z.end - z.start, 3600, 1e-3, "zoom span");
+near((spot - z.start) / 3600, 0.75, 1e-9, "zoom centre");
+near(T.zoom(view, 1e-6, spot, min, now).end - T.zoom(view, 1e-6, spot, min, now).start, 300, 1e-3, "closest");
+near(T.zoom(view, 1e6, spot, min, now).end - T.zoom(view, 1e6, spot, min, now).start, (now - min) * 1.3, 1e-3, "widest");
+// Dragging stops while some of the recording is still in view.
+const right = T.clamp(now + 1e6, now + 1e6 + 7200, min, now, 1440);
+near(right.start, now - 1440, 1e-3, "drag into the future"); near(right.end - right.start, 7200, 1e-3, "span");
+near(T.clamp(min - 1e7, min - 1e7 + 7200, min, now, 1440).end, min + 1440, 1e-3, "drag before the start");
+
 // Energy: 1000 W for a day is 24 kWh, split evenly over its hours.
 const day = at(2026, 11, 28), flat = [];
 for (let t = day; t <= day + 86400; t += 180) flat.push({ ts_unix: t, samples: 18, pv_power: 1000, battery_power: t < day + 43200 ? -500 : 500 });

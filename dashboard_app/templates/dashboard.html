@@ -4,318 +4,153 @@
 {% block tab_dashboard %}active{% endblock %}
 
 {% block topbar_right %}
-<span id="last-update" class="last-update" role="status" aria-live="polite">Last update: --</span>
-<span id="demo-badge" class="demo-badge" style="display:none;">DEMO DATA</span>
+<span id="demo-badge" class="demo-badge" hidden>Demo data</span>
+<span id="last-update" class="last-update"></span>
 {% endblock %}
 
 {% block content %}
 <header class="page-header">
     <h1>Dashboard</h1>
-    <p class="subtitle">Live energy overview</p>
+    <div id="status-banner" class="status-banner" role="status">
+        <span id="system-pill" class="status-pill pill-waiting"><span class="dot"></span><span>Connecting</span></span>
+        <span id="grid-status-pill" class="status-pill pill-muted"><span class="dot"></span><span>Grid</span></span>
+    </div>
 </header>
+<div id="alert-strip" class="alert-strip" role="status" hidden></div>
 
-<div id="status-banner" class="status-banner" role="status" aria-live="polite">
-    <span class="status-pill pill-waiting">
-        <span class="dot"></span> SYSTEM STATUS PENDING
-    </span>
-    <span id="grid-status-pill" class="status-pill pill-muted">
-        <span class="dot"></span> GRID --
-    </span>
-</div>
-    <div id="alert-strip" class="alert-strip" role="status" aria-live="polite" hidden></div>
-
-<div class="cards">
-    <section class="card" data-accent="solar">
-        <header class="card-header">
-            <h2>Solar</h2>
-            <span class="card-icon sun-icon"><svg aria-hidden="true" focusable="false"><use href="#i-sun"/></svg></span>
-        </header>
-        <div class="card-main">
-            <div class="big-value">
-                <span id="solar-power">--</span>
-                <span class="big-unit">W</span>
+<div class="hero">
+    <section class="card flow-card" aria-labelledby="flow-title">
+        <h2 id="flow-title" class="sr-only">Energy flow</h2>
+        <p id="flow-hint" class="flow-now">Waiting for data</p>
+        <div class="flow" id="flow">
+            <div class="fnode" id="flow-solar" data-accent="solar">
+                <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle class="seg" data-seg="solar" cx="50" cy="50" r="47" pathLength="100"/></svg>
+                <svg class="fnode-icon" aria-hidden="true"><use href="#i-sun"/></svg>
+                <span class="fnode-value" id="flow-solar-w">--</span>
             </div>
-            <div class="big-label">PV Power</div>
-        </div>
-        <div class="card-grid">
-            <div class="mini"><span class="mini-label">PV1</span><div><span class="mini-value" id="pv1-voltage">--</span><span class="mini-unit">V</span></div></div>
-            <div class="mini"><span class="mini-label">PV1 Current</span><div><span class="mini-value" id="pv1-current">--</span><span class="mini-unit">A</span></div></div>
-            <div class="mini"><span class="mini-label">PV2</span><div><span class="mini-value" id="pv2-voltage">--</span><span class="mini-unit">V</span></div></div>
-            <div class="mini"><span class="mini-label">PV2 Current</span><div><span class="mini-value" id="pv2-current">--</span><span class="mini-unit">A</span></div></div>
+            <div class="fcap cap-solar">Solar<small id="flow-solar-note"></small></div>
+
+            <div class="flink v" id="flow-solar-inv" data-accent="solar"><span><i></i></span></div>
+
+            <div class="fnode" id="flow-battery" data-accent="battery">
+                <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle class="seg" data-seg="battery" cx="50" cy="50" r="47" pathLength="100"/></svg>
+                <svg class="fnode-icon" aria-hidden="true"><use href="#i-battery"/></svg>
+                <span class="fnode-value" id="flow-batt-w">--</span>
+            </div>
+            <div class="fcap cap-battery">Battery<small id="flow-batt-soc"></small><small id="flow-batt-time"></small></div>
+
+            <div class="flink h" id="flow-batt-inv" data-accent="battery"><span><i></i></span></div>
+            <div class="fhub" id="flow-hub" title="Inverter"><svg aria-hidden="true"><use href="#i-inverter"/></svg></div>
+            <div class="flink h" id="flow-inv-load" data-accent="load"><span><i></i></span></div>
+
+            <div class="fnode" id="flow-load" data-accent="load">
+                <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle class="seg" data-seg="solar" data-accent="solar" cx="50" cy="50" r="47" pathLength="100"/><circle class="seg" data-seg="battery" data-accent="battery" cx="50" cy="50" r="47" pathLength="100"/><circle class="seg" data-seg="grid" data-accent="grid" cx="50" cy="50" r="47" pathLength="100"/></svg>
+                <svg class="fnode-icon" aria-hidden="true"><use href="#i-home"/></svg>
+                <span class="fnode-value" id="flow-load-w">--</span>
+            </div>
+            <div class="fcap cap-load">House<small id="flow-load-note"></small></div>
+
+            <div class="flink v" id="flow-inv-grid" data-accent="grid"><span><i></i></span></div>
+            <div class="fnode" id="flow-grid" data-accent="grid">
+                <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><circle class="seg" data-seg="grid" cx="50" cy="50" r="47" pathLength="100"/></svg>
+                <svg class="fnode-icon" aria-hidden="true"><use href="#i-pylon"/></svg>
+                <span class="fnode-value" id="flow-grid-w">--</span>
+            </div>
+            <div class="fcap cap-grid">Grid<small id="flow-grid-note"></small></div>
         </div>
     </section>
 
     <section class="card" data-accent="battery">
-        <header class="card-header">
-            <h2>Battery</h2>
-            <span class="card-icon batt-icon"><svg aria-hidden="true" focusable="false"><use href="#i-battery"/></svg></span>
-        </header>
-        <div class="soc-wrap">
-            <div class="soc-ring" id="soc-ring">
-                <svg viewBox="0 0 96 96">
-                    <circle class="track" cx="48" cy="48" r="41" fill="none" stroke-width="9"/>
-                    <circle class="fill" id="soc-ring-fill" cx="48" cy="48" r="41" fill="none" stroke-width="9"
-                        stroke-dasharray="257.61" stroke-dashoffset="257.61"/>
-                </svg>
-                <span class="soc-ring-label" id="batt-soc">--</span>
+        <header class="card-header"><h2>Battery</h2><span class="card-icon"><svg aria-hidden="true"><use href="#i-battery"/></svg></span></header>
+        <div class="batt-top">
+            <div class="soc-ring">
+                <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45"/><circle class="fill" id="soc-ring-fill" cx="50" cy="50" r="45" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg>
+                <span class="soc-ring-label"><span id="batt-soc">--</span><small>%</small></span>
             </div>
-            <div class="soc-meta">
-                <div class="soc-meta-row"><span class="dot dot-waiting" id="soc-dot"></span> State of Charge</div>
-                <div class="soc-meta-row"><span>Voltage</span> <b id="batt-voltage-meta">--</b> V</div>
-                <div class="soc-meta-row"><span>Pack</span> <b id="batt-capacity">--</b> kWh</div>
+            <div>
+                <div class="batt-state" id="batt-state">--</div>
+                <div class="runtime-value" id="batt-runtime">--</div>
+                <div class="runtime-note" id="batt-runtime-note"></div>
             </div>
         </div>
-        <div class="card-grid">
-            <div class="mini"><span class="mini-label">Voltage</span><div><span class="mini-value" id="batt-voltage">--</span><span class="mini-unit">V</span></div></div>
-            <div class="mini"><span class="mini-label">Current</span><div><span class="mini-value" id="batt-current">--</span><span class="mini-unit">A</span></div></div>
-            <div class="mini"><span class="mini-label">Power</span><div><span class="mini-value" id="batt-power">--</span><span class="mini-unit">W</span></div></div>
-            <div class="mini"><span class="mini-label">Health</span><div><span class="mini-value" id="batt-soh">--</span><span class="mini-unit">%</span></div></div>
-        </div>
-        <div class="runtime">
-            <div class="runtime-head">
-                <span class="runtime-icon"><svg aria-hidden="true" focusable="false"><use href="#i-clock"/></svg></span>
-                <label class="runtime-label" for="runtime-load">Time left at</label>
-                <input id="runtime-load" class="runtime-input" type="number" inputmode="numeric"
-                       min="0" step="10" placeholder="--" aria-label="Assumed consumption in watts">
-                <span class="runtime-unit">W</span>
-            </div>
-            <div class="runtime-value" id="batt-runtime">--</div>
-            <div class="runtime-note" id="batt-runtime-note"></div>
-        </div>
-    </section>
-
-    <section class="card" data-accent="grid">
-        <header class="card-header">
-            <h2>Grid</h2>
-            <span class="card-icon grid-icon"><svg aria-hidden="true" focusable="false"><use href="#i-grid"/></svg></span>
-        </header>
-        <div class="card-main">
-            <div class="big-value">
-                <span id="grid-power">--</span>
-                <span class="big-unit">W</span>
-            </div>
-            <div id="grid-status-text" class="big-label">Grid --</div>
-        </div>
-        <div class="card-grid">
-            <div class="mini"><span class="mini-label">Voltage</span><div><span class="mini-value" id="grid-voltage">--</span><span class="mini-unit">V</span></div></div>
-            <div class="mini"><span class="mini-label">Frequency</span><div><span class="mini-value" id="grid-frequency">--</span><span class="mini-unit">Hz</span></div></div>
-            <div class="mini"><span class="mini-label">Connection</span><div><span class="mini-value" id="grid-connection">--</span></div></div>
-        </div>
-    </section>
-
-    <section class="card" data-accent="load">
-        <header class="card-header">
-            <h2>Load</h2>
-            <span class="card-icon load-icon"><svg aria-hidden="true" focusable="false"><use href="#i-zap"/></svg></span>
-        </header>
-        <div class="card-main">
-            <div class="big-value">
-                <span id="load-power">--</span>
-                <span class="big-unit">W</span>
-            </div>
-            <div id="load-source" class="big-label">Total Load (House + Backup)</div>
-        </div>
-        <div class="card-grid">
-            <div class="mini"><span class="mini-label">House Load</span><div><span class="mini-value" id="house-load">--</span><span class="mini-unit">W</span></div></div>
-            <div class="mini"><span class="mini-label">Backup Load</span><div><span class="mini-value" id="backup-load">--</span><span class="mini-unit">W</span></div></div>
-        </div>
-    </section>
-
-    <section class="card" data-accent="control" id="sonoff-card" hidden>
-        <header class="card-header">
-            <h2>Grid Control</h2>
-            <span class="card-icon control-icon"><svg aria-hidden="true" focusable="false"><use href="#i-zap"/></svg></span>
-        </header>
-        <div class="sonoff-main">
-            <button id="sonoff-btn" class="sonoff-btn" type="button" aria-pressed="false"
-                    aria-label="Toggle grid-control relay">
-                <span class="sonoff-dot" aria-hidden="true"></span>
-                <span id="sonoff-label">--</span>
-            </button>
-            <div class="sonoff-meta">
-                <div class="sonoff-row"><span>Battery SOC</span><b id="sonoff-soc">--</b></div>
-            </div>
-        </div>
-        <form class="sonoff-rule-form" id="sonoff-rule-form" autocomplete="off">
-            <div class="sonoff-rule-fields">
-                <label for="sonoff-on-soc">ON when SOC &le; <input id="sonoff-on-soc" type="number" min="0" max="100" step="1" inputmode="numeric"> %</label>
-                <label for="sonoff-off-soc">OFF when SOC &ge; <input id="sonoff-off-soc" type="number" min="0" max="100" step="1" inputmode="numeric"> %</label>
-            </div>
-            <button type="submit" class="sonoff-save" id="sonoff-save">Save</button>
-            <span class="sonoff-save-msg" id="sonoff-save-msg" role="status"></span>
-        </form>
-        <div class="sonoff-foot">
-            <label class="sonoff-auto" for="sonoff-auto-input">
-                <input type="checkbox" id="sonoff-auto-input" checked>
-                <span class="sonoff-auto-track" aria-hidden="true"></span>
-                <span>Rule</span>
-            </label>
-            <span class="sonoff-last" id="sonoff-last">No action yet</span>
+        <div class="info-table">
+            <div class="info-row"><label class="info-label" for="runtime-load">If the house uses</label><span class="field"><input id="runtime-load" type="number" inputmode="numeric" min="0" step="10" placeholder="--"><span class="field-unit">W</span></span></div>
+            <div class="info-row"><span class="info-label">Power</span><span><span id="batt-power">--</span> W</span></div>
+            <div class="info-row"><span class="info-label">Voltage</span><span><span id="batt-voltage">--</span> V</span></div>
+            <div class="info-row"><span class="info-label">Current</span><span><span id="batt-current">--</span> A</span></div>
+            <div class="info-row"><span class="info-label">Health</span><span><span id="batt-soh">--</span> %</span></div>
+            <div class="info-row"><span class="info-label">Pack size</span><span><span id="batt-capacity">--</span> kWh</span></div>
         </div>
     </section>
 </div>
 
+<div class="cards trio">
+    <section class="card" data-accent="solar">
+        <header class="card-header"><h2>Solar</h2><span class="card-icon"><svg aria-hidden="true"><use href="#i-sun"/></svg></span></header>
+        <div class="big-value"><span id="solar-power">--</span><span class="big-unit">W</span></div>
+        <div class="big-label">From both panel strings</div>
+        <div class="info-row"><span class="info-label">String 1</span><span><span id="pv1-voltage">--</span> V &middot; <span id="pv1-current">--</span> A</span></div>
+        <div class="info-row"><span class="info-label">String 2</span><span><span id="pv2-voltage">--</span> V &middot; <span id="pv2-current">--</span> A</span></div>
+    </section>
+
+    <section class="card" data-accent="load">
+        <header class="card-header"><h2>House</h2><span class="card-icon"><svg aria-hidden="true"><use href="#i-home"/></svg></span></header>
+        <div class="big-value"><span id="load-power">--</span><span class="big-unit">W</span></div>
+        <div class="big-label">House and backup ports together</div>
+        <div class="info-row"><span class="info-label">House port</span><span><span id="house-load">--</span> W</span></div>
+        <div class="info-row"><span class="info-label">Backup port</span><span><span id="backup-load">--</span> W</span></div>
+    </section>
+
+    <section class="card" data-accent="grid">
+        <header class="card-header"><h2>Grid</h2><span class="card-icon"><svg aria-hidden="true"><use href="#i-pylon"/></svg></span></header>
+        <div class="big-value"><span id="grid-power">--</span><span class="big-unit" id="grid-unit">W</span></div>
+        <div class="big-label" id="grid-status-text">--</div>
+        <div class="info-row"><span class="info-label">Voltage</span><span><span id="grid-voltage">--</span> V</span></div>
+        <div class="info-row"><span class="info-label">Frequency</span><span><span id="grid-frequency">--</span> Hz</span></div>
+    </section>
+
+    <section class="card charger" data-accent="control" id="sonoff-card" hidden>
+        <header class="card-header"><h2>Grid charger</h2><span class="panel-note">Battery <span id="sonoff-soc">--</span></span></header>
+        <button id="sonoff-btn" class="sonoff-btn" type="button" aria-pressed="false" aria-label="Grid charger">
+            <span id="sonoff-label">--</span><span class="sonoff-dot" aria-hidden="true"></span>
+        </button>
+        <div class="charger-rule">
+        <div class="info-row"><label class="info-label" for="sonoff-auto-input">Automatic</label><span class="switch"><input type="checkbox" role="switch" id="sonoff-auto-input" checked><span></span></span></div>
+        <form id="sonoff-rule-form" autocomplete="off">
+            <div class="info-row"><label class="info-label" for="sonoff-on-soc">On at or below</label><span class="field"><input id="sonoff-on-soc" type="number" min="0" max="100" step="1" inputmode="numeric"><span class="field-unit">%</span></span></div>
+            <div class="info-row"><label class="info-label" for="sonoff-off-soc">Off at or above</label><span class="field"><input id="sonoff-off-soc" type="number" min="0" max="100" step="1" inputmode="numeric"><span class="field-unit">%</span></span></div>
+            <div class="sonoff-save-row"><span class="sonoff-save-msg" id="sonoff-save-msg" role="status"></span><button type="submit" class="sonoff-save" id="sonoff-save">Save</button></div>
+        </form>
+        </div>
+        <span class="sonoff-last" id="sonoff-last">--</span>
+    </section>
+</div>
+
 <section class="panel">
-    <header class="panel-header">
-        <h2>Energy Flow</h2>
-        <span class="panel-note">Direction shown when power data is available</span>
-    </header>
-    <div class="flow-clip">
-    <div class="flow">
-        <div class="flow-row">
-            <div class="flow-node" id="flow-solar">
-                <div class="flow-node-icon"><svg aria-hidden="true" focusable="false"><use href="#i-sun"/></svg></div>
-                <div class="flow-node-name">SOLAR</div>
-                <div class="flow-node-value" id="flow-solar-w">-- W</div>
-            </div>
-        </div>
-        <div class="flow-row flow-vertical-conn">
-            <div class="flow-arrow-col" id="flow-solar-inv">
-                <div class="flow-arrow down">
-                    <span class="link-line"></span>
-                    <span class="link-head"></span>
-                    <span class="link-comet"></span>
-                </div>
-            </div>
-        </div>
-        <div class="flow-row flow-hub-row">
-            <div class="flow-side">
-                <div class="flow-node" id="flow-battery">
-                    <div class="flow-node-icon"><svg aria-hidden="true" focusable="false"><use href="#i-battery"/></svg></div>
-                    <div class="flow-node-name">BATTERY</div>
-                    <div class="flow-node-value" id="flow-batt-w">-- W</div>
-                    <div class="flow-node-soc" id="flow-batt-soc">--</div>
-                    <div class="flow-node-time" id="flow-batt-time">--</div>
-                </div>
-                <div class="flow-arrow-side" id="flow-batt-inv">
-                    <div class="flow-arrow right">
-                        <span class="link-line"></span>
-                        <span class="link-head"></span>
-                        <span class="link-comet"></span>
-                    </div>
-                </div>
-            </div>
-            <div class="flow-node inverter-node" id="flow-inverter">
-                <div class="flow-node-icon"><svg aria-hidden="true" focusable="false"><use href="#i-box"/></svg></div>
-                <div class="flow-node-name">INVERTER</div>
-                <div class="flow-node-sub">solar hub</div>
-                <div class="flow-node-value" id="flow-inv-w"></div>
-            </div>
-            <div class="flow-side">
-                <div class="flow-arrow-side" id="flow-inv-load">
-                    <div class="flow-arrow right">
-                        <span class="link-line"></span>
-                        <span class="link-head"></span>
-                        <span class="link-comet"></span>
-                    </div>
-                </div>
-                <div class="flow-node" id="flow-load">
-                    <div class="flow-node-icon"><svg aria-hidden="true" focusable="false"><use href="#i-zap"/></svg></div>
-                    <div class="flow-node-name">LOAD</div>
-                    <div class="flow-node-value" id="flow-load-w">-- W</div>
-                </div>
-            </div>
-        </div>
-        <div class="flow-row flow-vertical-conn">
-            <div class="flow-arrow-col" id="flow-inv-grid">
-                <div class="flow-arrow up line">
-                    <span class="link-line"></span>
-                    <span class="link-head"></span>
-                    <span class="link-comet"></span>
-                </div>
-            </div>
-        </div>
-        <div class="flow-row">
-            <div class="flow-node" id="flow-grid">
-                <div class="flow-node-icon"><svg aria-hidden="true" focusable="false"><use href="#i-grid"/></svg></div>
-                <div class="flow-node-name">GRID</div>
-                <div class="flow-node-value" id="flow-grid-w">-- W</div>
-            </div>
-        </div>
-    </div>
+    <header class="panel-header"><h2>Today</h2></header>
+    <div class="stat-grid">
+        <div class="stat" data-accent="solar"><span class="stat-label"><svg aria-hidden="true"><use href="#i-sun"/></svg>Solar</span><span class="stat-value" id="stat-today-solar">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="load"><span class="stat-label"><svg aria-hidden="true"><use href="#i-home"/></svg>House use</span><span class="stat-value" id="stat-today-consumption">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="battery"><span class="stat-label"><svg aria-hidden="true"><use href="#i-battery"/></svg>Charged</span><span class="stat-value" id="stat-today-batt-charge">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="battery"><span class="stat-label"><svg aria-hidden="true"><use href="#i-battery"/></svg>Supplied</span><span class="stat-value" id="stat-today-batt-discharge">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="grid"><span class="stat-label"><svg aria-hidden="true"><use href="#i-pylon"/></svg>Imported</span><span class="stat-value" id="stat-grid-import">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="grid"><span class="stat-label"><svg aria-hidden="true"><use href="#i-pylon"/></svg>Exported</span><span class="stat-value" id="stat-grid-export">--</span> <span class="stat-unit">kWh</span></div>
     </div>
 </section>
 
 <section class="panel">
-    <header class="panel-header">
-        <h2>Energy Statistics</h2>
-        <span class="panel-note">Integrated from recorded readings</span>
-    </header>
-
-    <div class="stat-group"><span class="stat-group-label">Today</span></div>
+    <header class="panel-header"><h2>All time</h2><span class="panel-note" id="life-since"></span></header>
     <div class="stat-grid">
-        <div class="stat stat-solar">
-            <span class="stat-icon"><svg><use href="#i-sun"/></svg></span>
-            <span class="stat-label">Solar Generated</span>
-            <div><span class="stat-value" id="stat-today-solar">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-load">
-            <span class="stat-icon"><svg><use href="#i-zap"/></svg></span>
-            <span class="stat-label">Consumption</span>
-            <div><span class="stat-value" id="stat-today-consumption">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-battery">
-            <span class="stat-icon"><svg><use href="#i-battery"/></svg></span>
-            <span class="stat-label">Battery Charged</span>
-            <div><span class="stat-value" id="stat-today-batt-charge">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-battery">
-            <span class="stat-icon"><svg><use href="#i-battery"/></svg></span>
-            <span class="stat-label">Battery Discharged</span>
-            <div><span class="stat-value" id="stat-today-batt-discharge">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-gride">
-            <span class="stat-icon"><svg><use href="#i-grid"/></svg></span>
-            <span class="stat-label">Grid Import</span>
-            <div><span class="stat-value" id="stat-grid-import">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-gride">
-            <span class="stat-icon"><svg><use href="#i-grid"/></svg></span>
-            <span class="stat-label">Grid Export</span>
-            <div><span class="stat-value" id="stat-grid-export">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-    </div>
-
-    <div class="stat-group">
-        <span class="stat-group-label">Lifetime</span>
-        <span class="stat-group-note" id="life-since"></span>
-    </div>
-    <div class="stat-grid">
-        <div class="stat stat-solar">
-            <span class="stat-icon"><svg><use href="#i-sun"/></svg></span>
-            <span class="stat-label">Solar Generated</span>
-            <div><span class="stat-value" id="stat-life-solar">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-load">
-            <span class="stat-icon"><svg><use href="#i-zap"/></svg></span>
-            <span class="stat-label">Consumption</span>
-            <div><span class="stat-value" id="stat-life-consumption">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-battery">
-            <span class="stat-icon"><svg><use href="#i-battery"/></svg></span>
-            <span class="stat-label">Battery Charged</span>
-            <div><span class="stat-value" id="stat-life-batt-charge">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-battery">
-            <span class="stat-icon"><svg><use href="#i-battery"/></svg></span>
-            <span class="stat-label">Battery Discharged</span>
-            <div><span class="stat-value" id="stat-life-batt-discharge">--</span> <span class="stat-unit">kWh</span></div>
-        </div>
-        <div class="stat stat-co2">
-            <span class="stat-icon"><svg><use href="#i-leaf"/></svg></span>
-            <span class="stat-label">CO₂ Avoided</span>
-            <div><span class="stat-value" id="stat-co2">--</span> <span class="stat-unit" id="stat-co2-unit">kg</span></div>
-            <span class="stat-sub" id="stat-co2-sub"></span>
-        </div>
-        <div class="stat stat-neutral">
-            <span class="stat-icon"><svg><use href="#i-clock"/></svg></span>
-            <span class="stat-label">Recording Since</span>
-            <div><span class="stat-value" id="stat-life-since">--</span></div>
-        </div>
+        <div class="stat" data-accent="solar"><span class="stat-label"><svg aria-hidden="true"><use href="#i-sun"/></svg>Solar</span><span class="stat-value" id="stat-life-solar">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="load"><span class="stat-label"><svg aria-hidden="true"><use href="#i-home"/></svg>House use</span><span class="stat-value" id="stat-life-consumption">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="battery"><span class="stat-label"><svg aria-hidden="true"><use href="#i-battery"/></svg>Charged</span><span class="stat-value" id="stat-life-batt-charge">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="battery"><span class="stat-label"><svg aria-hidden="true"><use href="#i-battery"/></svg>Supplied</span><span class="stat-value" id="stat-life-batt-discharge">--</span> <span class="stat-unit">kWh</span></div>
+        <div class="stat" data-accent="battery"><span class="stat-label"><svg aria-hidden="true"><use href="#i-leaf"/></svg>CO&#8322; avoided</span><span class="stat-value" id="stat-co2">--</span> <span class="stat-unit" id="stat-co2-unit">kg</span><span class="stat-sub" id="stat-co2-sub"></span></div>
     </div>
 </section>
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/live.js') }}"></script>
 <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 {% endblock %}

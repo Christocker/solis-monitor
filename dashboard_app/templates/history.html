@@ -14,24 +14,12 @@
 </header>
 
 <div class="history-controls">
-    <div class="segmented" role="group" aria-label="Period">
-        <button type="button" class="period-btn" data-period="hour">Hour</button>
-        <button type="button" class="period-btn active" data-period="day">Day</button>
-        <button type="button" class="period-btn" data-period="week">Week</button>
-        <button type="button" class="period-btn" data-period="month">Month</button>
-        <button type="button" class="period-btn" data-period="year">Year</button>
-        <button type="button" class="period-btn" data-period="all">All</button>
-    </div>
-    <div class="history-when">
-        <button type="button" id="history-prev" class="round-btn" aria-label="Previous" title="Previous (&larr;)">&lsaquo;</button>
-        <label class="history-date" title="Pick a date">
-            <span id="history-title" class="history-title" aria-live="polite">Today</span>
-            <span id="history-subtitle" class="history-subtitle">&nbsp;</span>
-            <input type="date" id="history-date" aria-label="Go to date">
-        </label>
-        <button type="button" id="history-next" class="round-btn" aria-label="Next" title="Next (&rarr;)">&rsaquo;</button>
-        <button type="button" id="history-now" class="pill-btn">Now</button>
-    </div>
+    <label class="history-date" title="Pick a date">
+        <span id="history-title" class="history-title" aria-live="polite">Today</span>
+        <span id="history-subtitle" class="history-subtitle">&nbsp;</span>
+        <input type="date" id="history-date" aria-label="Go to date">
+    </label>
+    <button type="button" id="history-now" class="pill-btn" hidden>Latest &rsaquo;</button>
 </div>
 
 <section class="card history-card" id="history-chart-card">
@@ -54,10 +42,15 @@
         </div>
     </div>
     <div class="history-tools">
-        <span class="history-hint"><span class="for-mouse" id="history-hint-mouse">Drag across the chart to zoom in.</span><span class="for-touch">Slide to read values. Pinch to zoom.</span></span>
-        <button type="button" id="history-reset" class="pill-btn primary" hidden>Reset zoom</button>
-        <button type="button" id="history-zoom-out" class="round-btn" aria-label="Zoom out" title="Zoom out (&minus;)">&minus;</button>
-        <button type="button" id="history-zoom-in" class="round-btn" aria-label="Zoom in" title="Zoom in (+)">+</button>
+        <div class="history-ranges" role="group" aria-label="Jump to a time span">
+            <button type="button" class="period-btn" data-period="hour">Hour</button>
+            <button type="button" class="period-btn" data-period="day">Day</button>
+            <button type="button" class="period-btn" data-period="week">Week</button>
+            <button type="button" class="period-btn" data-period="month">Month</button>
+            <button type="button" class="period-btn" data-period="year">Year</button>
+            <button type="button" class="period-btn" data-period="all">All</button>
+        </div>
+        <span class="history-hint"><span class="for-mouse" id="history-hint-mouse"></span><span class="for-touch">Drag to move, pinch to zoom, hold to read values.</span></span>
     </div>
 </section>
 
@@ -71,7 +64,7 @@
 </div>
 
 <details class="card history-details">
-    <summary>All measurements for this period</summary>
+    <summary>All measurements for this view</summary>
     <div class="history-table-wrap">
         <table>
             <thead><tr><th scope="col">Measurement</th><th scope="col">Lowest</th><th scope="col">Average</th><th scope="col">Highest</th></tr></thead>

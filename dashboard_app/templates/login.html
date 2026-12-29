@@ -4,11 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="robots" content="noindex">
-    <meta name="theme-color" content="#f5f5f7">
+    <meta name="theme-color" content="#f2f2f7">
     <title>Sign in — Solis Monitor</title>
     <style>
         :root {
-            --bg: #f5f5f7; --surface: #ffffff; --text: #1d1d1f;
+            --bg: #f2f2f7; --surface: #ffffff; --text: #1d1d1f;
             --text-2: #6e6e73; --border: rgba(0, 0, 0, .12);
             --accent: #0071e3; --danger: #ff3b30;
         }
@@ -28,13 +28,13 @@
         }
         .card {
             width: 100%; max-width: 380px; background: var(--surface);
-            border: 1px solid var(--border); border-radius: 22px;
+            border-radius: 24px;
             padding: 32px 28px; box-shadow: 0 18px 50px rgba(0, 0, 0, .08);
         }
         .logo {
             width: 46px; height: 46px; border-radius: 13px; margin-bottom: 18px;
             display: flex; align-items: center; justify-content: center;
-            background: linear-gradient(135deg, #34c759, #30b0c7); color: #fff;
+            background: linear-gradient(145deg, #ffb340, #ff7a00); color: #fff;
         }
         h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: -.02em; }
         p { margin: 0 0 18px; font-size: 14px; line-height: 1.45; color: var(--text-2); }
@@ -48,9 +48,9 @@
         button {
             margin-top: 14px; width: 100%; padding: 13px 14px; font-size: 15px;
             font-weight: 600; color: #fff; background: var(--accent); border: 0;
-            border-radius: 12px; cursor: pointer;
+            border-radius: 999px; cursor: pointer; transition: transform .25s;
         }
-        button:active { transform: scale(.99); }
+        button:active { transform: scale(.96); }
         .error {
             margin: 0 0 16px; padding: 10px 12px; font-size: 13px; border-radius: 10px;
             color: var(--danger); background: rgba(255, 59, 48, .1);
