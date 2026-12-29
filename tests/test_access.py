@@ -54,5 +54,80 @@ class CrossSiteTest(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
 
 
+class InternetVisitorTest(unittest.TestCase):
+    """Tailscale Funnel connects from this machine but is not this machine."""
+
+    PUBLIC = "https://laptop.example.ts.net:8443"
+
+    def setUp(self):
+        access._failures.clear()
+        self.addCleanup(access._failures.clear)
+        patch = mock.patch.object(access, "DASHBOARD_PASSWORD", "correct horse")
+        patch.start()
+        self.addCleanup(patch.stop)
+        with mock.patch.dict(os.environ, {"SECRET_KEY": "test"}):
+            app = Flask("dashboard_app", root_path=os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard_app"))
+            access.init_app(app)
+        app.add_url_rule("/", "home", lambda: "private")
+        app.add_url_rule("/api/status", "status", lambda: "private")
+        app.add_url_rule("/api/sonoff/toggle", "toggle", lambda: "switched", methods=["POST"])
+        self.app = app
+
+    def headers(self, ip="203.0.113.5", **more):
+        return {"X-Forwarded-For": ip, "X-Forwarded-Proto": "https", **more}
+
+    def login(self, client, password, ip="203.0.113.5", nxt="/"):
+        return client.post("/login", base_url=self.PUBLIC, data={"password": password, "next": nxt},
+                           headers=self.headers(ip, Origin=self.PUBLIC))
+
+    def test_no_access_without_the_password(self):
+        c = self.app.test_client()
+        for headers in (self.headers(), {}, {"Tailscale-Funnel-Request": "?1"}):
+            self.assertEqual(c.get("/api/status", base_url=self.PUBLIC, headers=headers).status_code, 401)
+            self.assertEqual(c.get("/", base_url=self.PUBLIC, headers=headers).status_code, 302)
+            self.assertEqual(c.post("/api/sonoff/toggle", base_url=self.PUBLIC, headers=headers).status_code, 401)
+        # A visitor who fakes a local name or address is still a visitor.
+        for host in ("http://localhost:8080", "http://127.0.0.1:8080"):
+            for ip in ("127.0.0.1", "192.168.1.103", "203.0.113.5"):
+                self.assertEqual(c.get("/api/status", base_url=host, headers=self.headers(ip)).status_code, 401)
+
+    def test_the_laptop_itself_needs_no_password(self):
+        c = self.app.test_client()
+        for host in ("http://localhost:8080", "http://127.0.0.1:8080", "http://192.168.1.103:8080"):
+            self.assertEqual(c.get("/api/status", base_url=host).status_code, 200)
+
+    def test_password_opens_it_with_a_safe_cookie(self):
+        c = self.app.test_client()
+        res = self.login(c, "correct horse")
+        self.assertEqual(res.status_code, 302)
+        cookie = res.headers["Set-Cookie"]
+        for part in ("solis_session=", "Secure", "HttpOnly", "SameSite=Lax"):
+            self.assertIn(part, cookie)
+        self.assertEqual(c.get("/api/status", base_url=self.PUBLIC, headers=self.headers()).status_code, 200)
+        self.assertEqual(c.post("/api/sonoff/toggle", base_url=self.PUBLIC,
+                                headers=self.headers(Origin="https://evil.example")).status_code, 403)
+
+    def test_guessing_is_limited_per_visitor_and_in_total(self):
+        c = self.app.test_client()
+        for _ in range(5):
+            self.login(c, "wr\u00f6ng")
+        self.assertIn(b"Too many attempts", self.login(c, "correct horse").data)
+        self.assertEqual(self.login(c, "correct horse", "203.0.113.6").status_code, 302)
+        for n in range(30):
+            self.login(c, "wrong", f"198.51.100.{n}")
+        self.assertIn(b"Too many attempts", self.login(c, "correct horse", "192.0.2.1").data)
+
+    def test_login_page_gives_nothing_away(self):
+        page = self.app.test_client().get("/login", base_url=self.PUBLIC, headers=self.headers())
+        self.assertNotIn(b"DASHBOARD_ALLOWED_MACS", page.data)
+        self.assertEqual(page.headers["X-Frame-Options"], "SAMEORIGIN")
+
+    def test_login_only_returns_to_this_site(self):
+        for bad in ("//evil.example", "/\\evil.example", "https://evil.example", "/\t/evil.example"):
+            self.assertEqual(access._safe_next(bad), "/")
+        self.assertEqual(access._safe_next("/history"), "/history")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -76,7 +76,7 @@
             </svg>
         </div>
         <h1>Solis Monitor</h1>
-        <p>This device isn't on the allowlist, so it needs the dashboard password.</p>
+        <p>{% if public %}Enter the dashboard password.{% else %}This device isn't on the allowlist, so it needs the dashboard password.{% endif %}</p>
 
         {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
 
@@ -86,6 +86,7 @@
                autofocus required {% if not has_password %}disabled{% endif %}>
         <button type="submit" {% if not has_password %}disabled{% endif %}>Unlock</button>
 
+        {% if not public %}
         <div class="device">
             Device: <code>{{ ip }}</code>
             {% if mac %}&middot; MAC <code>{{ mac }}</code>{% else %}&middot; MAC unknown{% endif %}
@@ -96,6 +97,7 @@
             Its MAC couldn't be resolved (VPN or another subnet) — sign in instead.
             {% endif %}
         </div>
+        {% endif %}
     </form>
 </body>
 </html>

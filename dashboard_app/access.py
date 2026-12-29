@@ -7,8 +7,11 @@ on the allowlist (VPN, another subnet, a phone using a randomised Wi-Fi
 address, a browser with no ARP entry) get the password form instead.
 
 Deliberately conservative:
-  * Only ``request.remote_addr`` is trusted - X-Forwarded-For is ignored,
-    because anyone can send it.
+  * Internet visitors (Tailscale Funnel) reach this app through a program on
+    this machine, so their address looks local. They are recognised by the
+    headers the proxy adds and by the public host name, and always need the
+    password. X-Forwarded-For never grants access; it only tells visitors
+    apart when counting wrong passwords.
   * Unresolvable MAC => "not allowed", never "allowed".
   * Loopback and this machine's own addresses are always allowed, so the
     local service and its own health checks never lock themselves out.
@@ -20,6 +23,7 @@ Deliberately conservative:
 """
 
 import hmac
+import ipaddress
 import os
 import re
 import subprocess
@@ -31,6 +35,8 @@ from urllib.parse import urlsplit
 from flask import (
     jsonify, redirect, render_template, request, session, url_for,
 )
+
+from flask.sessions import SecureCookieSessionInterface
 
 from .config import (
     DASHBOARD_ALLOWED_MACS,
@@ -55,6 +61,8 @@ _local_cache = {"t": 0.0, "ips": set()}
 
 _fail_lock = threading.Lock()
 _failures = {}          # ip -> [timestamps]
+_PUBLIC = "all internet visitors"       # shared counter, see _rate_ok()
+_PUBLIC_MAX_TRIES = 30
 
 
 # ----------------------------------------------------------------------
@@ -124,22 +132,71 @@ def _is_local(ip):
         return ip in _local_cache["ips"]
 
 
+def _is_proxied():
+    """True for requests passed on by a proxy, such as Tailscale Funnel.
+
+    Two independent signs, so one missing header cannot open the door: the
+    headers a proxy adds, and a host name that is not this machine's own.
+    """
+    for name in request.headers.keys():
+        name = name.lower()
+        if name.startswith(("x-forwarded-", "tailscale-")) or name == "forwarded":
+            return True
+    try:
+        host = (urlsplit("//" + request.host).hostname or "").lower()
+        if host == "localhost":
+            return False
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return True
+
+
+def _trusted_local():
+    return _is_local(request.remote_addr or "") and not _is_proxied()
+
+
+def _client_ip():
+    """Address used for counting wrong passwords and shown on the login page."""
+    ip = request.remote_addr or ""
+    if _is_local(ip) and _is_proxied():
+        # The last entry is the one written by our own proxy.
+        return request.headers.get("X-Forwarded-For", "").split(",")[-1].strip() or ip
+    return ip
+
+
+class _SessionInterface(SecureCookieSessionInterface):
+    """Send the sign-in cookie over HTTPS only when it was made over HTTPS."""
+
+    def get_cookie_secure(self, app):
+        return _is_proxied() and request.headers.get("X-Forwarded-Proto") == "https"
+
+
 # ----------------------------------------------------------------------
 # Brute-force limiting
 # ----------------------------------------------------------------------
-def _rate_ok(ip):
+def _rate_ok(ip, public=False):
+    """False after too many wrong passwords from this address.
+
+    Internet visitors also share one limit: an attacker with many addresses
+    must not get more guesses.
+    """
     now = time.time()
     with _fail_lock:
-        stamps = [t for t in _failures.get(ip, []) if now - t < DASHBOARD_LOGIN_WINDOW_S]
-        _failures[ip] = stamps
-        if not stamps:
-            return True
-        return len(stamps) < DASHBOARD_LOGIN_MAX_TRIES
+        for key in list(_failures):
+            _failures[key] = [t for t in _failures[key]
+                              if now - t < DASHBOARD_LOGIN_WINDOW_S]
+            if not _failures[key]:
+                del _failures[key]
+        if public and len(_failures.get(_PUBLIC, ())) >= _PUBLIC_MAX_TRIES:
+            return False
+        return len(_failures.get(ip, ())) < DASHBOARD_LOGIN_MAX_TRIES
 
 
-def _note_failure(ip):
+def _note_failure(ip, public=False):
     with _fail_lock:
-        _failures.setdefault(ip, []).append(time.time())
+        for key in (ip, _PUBLIC) if public else (ip,):
+            _failures.setdefault(key, []).append(time.time())
 
 
 # ----------------------------------------------------------------------
@@ -173,7 +230,8 @@ def _secret_key(app):
 def _safe_next(target):
     if not target:
         return "/"
-    if not target.startswith("/") or target.startswith("//"):
+    if (not target.startswith("/") or target.startswith("//")
+            or "\\" in target or any(ord(c) < 32 for c in target)):
         return "/"
     return target
 
@@ -200,6 +258,10 @@ def _is_cross_site():
 def init_app(app):
     app.secret_key = _secret_key(app)
     app.permanent_session_lifetime = timedelta(days=DASHBOARD_SESSION_DAYS)
+    app.session_interface = _SessionInterface()
+    # Browsers share cookies between ports of one host name, and the public
+    # address also serves another app: use a name of our own.
+    app.config["SESSION_COOKIE_NAME"] = "solis_session"
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
@@ -213,19 +275,27 @@ def init_app(app):
             "detail": "This request came from another website.",
         }), 403
 
+    @app.after_request
+    def _harden(resp):
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+        return resp
+
     @app.before_request
     def _gate():
         path = request.path
         if path == "/login" or path == "/logout" or path.startswith("/static/"):
             return None
 
-        ip = request.remote_addr or ""
-        if _is_local(ip):
+        if _trusted_local():
             return None
 
-        mac = mac_for_ip(ip)
-        if mac and mac in _ALLOWED_MACS:
-            return None
+        if not _is_proxied():
+            mac = mac_for_ip(request.remote_addr or "")
+            if mac and mac in _ALLOWED_MACS:
+                return None
 
         if session.get("access_granted"):
             return None
@@ -239,23 +309,25 @@ def init_app(app):
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
-        ip = request.remote_addr or ""
-        mac = mac_for_ip(ip)
+        public = _is_proxied()
+        ip = _client_ip()
+        mac = None if public else mac_for_ip(ip)
         nxt = _safe_next(request.values.get("next") or "/")
         error = None
 
         if request.method == "POST":
             if not DASHBOARD_PASSWORD:
                 error = "No dashboard password is configured on the server."
-            elif not _rate_ok(ip):
+            elif not _rate_ok(ip, public):
                 error = "Too many attempts. Wait a few minutes and try again."
-            elif hmac.compare_digest(request.form.get("password", ""),
-                                     DASHBOARD_PASSWORD):
+            elif hmac.compare_digest(
+                    request.form.get("password", "").encode("utf-8"),
+                    DASHBOARD_PASSWORD.encode("utf-8")):
                 session.permanent = True
                 session["access_granted"] = True
                 return redirect(nxt)
             else:
-                _note_failure(ip)
+                _note_failure(ip, public)
                 error = "Wrong password."
 
         return render_template(
@@ -263,6 +335,7 @@ def init_app(app):
             error=error,
             ip=ip,
             mac=mac,
+            public=public,
             next=nxt,
             has_password=bool(DASHBOARD_PASSWORD),
             allowlist_size=len(_ALLOWED_MACS),
