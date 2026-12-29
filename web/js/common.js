@@ -536,7 +536,9 @@ function buildSnapshot(row, sysInfo) {
     const STALE_SECONDS = 45;
     const ageS = (row.ts_unix != null)
         ? Date.now() / 1000 - Number(row.ts_unix) : Infinity;
-    const fresh = ageS >= 0 && ageS < STALE_SECONDS;
+    // A phone clock that runs behind makes new readings look like the future.
+    const CLOCK_SLACK_SECONDS = 300;
+    const fresh = ageS > -CLOCK_SLACK_SECONDS && ageS < STALE_SECONDS;
 
     // Pack capacity for the runtime estimate: prefer the value the laptop
     // measured and synced (system_info.battery_capacity_kwh), else the

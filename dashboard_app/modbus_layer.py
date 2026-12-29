@@ -49,6 +49,7 @@ class ModbusReader:
 
         # Latest raw snapshot: {key: list_of_register_values | None}
         self._raw = {}
+        self._raw_time = None      # when the values in _raw were read
         # Per-key error string when the last read failed
         self._errors = {}
         # Statistics
@@ -285,7 +286,8 @@ class ModbusReader:
                     self._raw = raw
                     self._errors = errors
                     if any(v is not None for v in raw.values()):
-                        self._stats["last_success_time"] = time.time()
+                        self._raw_time = time.time()
+                        self._stats["last_success_time"] = self._raw_time
                 # Identification is read once at start; if the logger was not
                 # ready then, retry every ~30 s until the serial is known.
                 cycles += 1
@@ -321,6 +323,15 @@ class ModbusReader:
     def get_raw_snapshot(self):
         with self._lock:
             return dict(self._raw), dict(self._errors)
+
+    def get_timed_snapshot(self):
+        """(raw, errors, unix time these values were read), taken together.
+
+        Whoever stores the values must use this time. Stamping them with "now"
+        would make old values look new when the inverter stops answering.
+        """
+        with self._lock:
+            return dict(self._raw), dict(self._errors), self._raw_time
 
     def get_identification(self):
         with self._lock:

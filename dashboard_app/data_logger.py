@@ -6,7 +6,7 @@ so historical data is available for the History page and analytics.
 
 Design:
   - Uses the SAME normalized snapshot the API serves (normalize.build_snapshot).
-  - Runs on a background thread, one row per poll interval.
+  - Runs on a background thread, one row per inverter reading.
   - Writes are batched per poll and committed once, so disk writes are small.
   - Never blocks the Modbus poller or the web server.
 
@@ -101,7 +101,7 @@ def _rollup_cols():
 
 
 class DataLogger:
-    """Background logger writing one row per poll to SQLite."""
+    """Background logger writing one row per inverter reading to SQLite."""
 
     def __init__(self, db_path=DB_PATH, poll_interval=POLL_INTERVAL):
         self.db_path = db_path
@@ -110,6 +110,7 @@ class DataLogger:
         self._thread = None
         self._lock = threading.Lock()
         self._last_row_count = 0
+        self._last_read_time = None   # reading already stored
 
         cols = ", ".join(_col_decl(c) for _, c in FIELDS)
         self._insert_sql = (
@@ -215,11 +216,12 @@ class DataLogger:
     # ------------------------------------------------------------------
     def _record_cycle(self):
         """Build one row from the current snapshot and store it."""
-        raw, errors = modbus_layer.reader.get_raw_snapshot()
+        raw, errors, now = modbus_layer.reader.get_timed_snapshot()
+        if now is None or now == self._last_read_time:
+            return                      # nothing new since the last row
         identification = modbus_layer.reader.get_identification()
         snapshot = normalize.build_snapshot(raw, errors, identification)
 
-        now = time.time()
         ts_iso = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
 
         row = [now, ts_iso]
@@ -245,6 +247,7 @@ class DataLogger:
                     self._rollup_warned = True
                     print(f"[data_logger] rollup update failed: {exc}")
             conn.commit()
+            self._last_read_time = now
             with self._lock:
                 self._last_row_count += 1
         except Exception:
@@ -735,6 +738,14 @@ def battery_capacity_info():
         cached["info"] = info
         cached["t"] = now
     return info
+
+
+def peek_battery_capacity():
+    """The already measured (or configured) capacity, without a scan."""
+    from .config import BATTERY_CAPACITY_KWH
+    if BATTERY_CAPACITY_KWH:
+        return battery_capacity_info()
+    return _CAPACITY_CACHE["info"]
 
 
 def start_logger():

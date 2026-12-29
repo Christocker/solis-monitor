@@ -34,16 +34,20 @@ class UploadRowTest(unittest.TestCase):
 
 
 class LoopTest(unittest.TestCase):
-    def run_loop_once(self, snap, post=None):
+    def run_loop_once(self, snap, post=None, read_at=1000.0, rounds=1):
         syncer = cs.CloudSyncer(mock.Mock(**{
-            "get_raw_snapshot.return_value": ({}, {})}), interval=0)
+            "get_timed_snapshot.return_value": ({}, {}, read_at)}), interval=0)
         syncer._capacity_synced = True
         syncer._maybe_energy = syncer._maybe_lifetime = lambda: None
         heartbeat = syncer._maybe_heartbeat
 
+        left = [rounds]
+
         def heartbeat_then_stop():
-            heartbeat()
-            syncer.stop()
+            left[0] -= 1
+            if not left[0]:
+                heartbeat()
+                syncer.stop()
 
         syncer._maybe_heartbeat = heartbeat_then_stop
         with mock.patch.object(cs.normalize, "build_snapshot", return_value=snap), \
@@ -65,6 +69,21 @@ class LoopTest(unittest.TestCase):
         syncer, posted, beat = self.run_loop_once(snapshot(battery_soc=50))
         posted.assert_called_once()
         self.assertEqual(beat["last_sync_unix"], syncer._last_ok)
+
+    def test_upload_carries_the_time_of_the_reading(self):
+        _, posted, _ = self.run_loop_once(snapshot(pv_power=5), read_at=1234.5)
+        self.assertEqual(posted.call_args.args[1][0]["ts_unix"], 1234.5)
+
+    def test_same_reading_is_uploaded_once(self):
+        _, posted, beat = self.run_loop_once(snapshot(pv_power=5), rounds=3)
+        posted.assert_called_once()
+        # The laptop still reports in: the site then says "Inverter offline".
+        self.assertAlmostEqual(beat["last_sync_unix"], cs.time.time(), delta=5)
+
+    def test_failed_upload_is_tried_again(self):
+        _, posted, _ = self.run_loop_once(
+            snapshot(pv_power=5), post=[requests.ConnectionError("x"), None], rounds=2)
+        self.assertEqual(posted.call_count, 2)
 
     def test_failed_upload_is_not_reported_as_synced(self):
         syncer, _, beat = self.run_loop_once(

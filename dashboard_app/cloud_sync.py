@@ -373,10 +373,11 @@ class CloudSyncer:
 
     def _loop(self):
         sync_started = False
+        last_read = None            # reading already uploaded
         next_tick = time.monotonic()
         while not self._stop_event.is_set():
             try:
-                raw, errors = self._reader.get_raw_snapshot()
+                raw, errors, read_at = self._reader.get_timed_snapshot()
                 identification = self._reader.get_identification()
                 snapshot = normalize.build_snapshot(raw, errors, identification)
 
@@ -387,12 +388,13 @@ class CloudSyncer:
                         sync_started = True
                         print(" Cloud sync: system identity synced.")
 
-                # Battery capacity is measured from history asynchronously, so
-                # push it once it is known (needs the schema column; harmless
+                # The API's worker measures the battery capacity in its own
+                # thread (about a minute after a start). Never measure it here:
+                # uploads would wait for it. Push it once it is known (needs the schema column; harmless
                 # if the column has not been added yet).
                 if not self._capacity_synced:
                     from . import data_logger
-                    info = data_logger.battery_capacity_info()
+                    info = data_logger.peek_battery_capacity()
                     cap = info.get("capacity_kwh") if info else None
                     if cap:
                         if sync_system_info(snapshot, self._url, self._key,
@@ -404,10 +406,14 @@ class CloudSyncer:
                             print(" Cloud sync: battery_capacity_kwh column missing "
                                   "- run supabase/schema.sql to sync capacity.")
 
-                row = build_upload_row(snapshot)
+                # No new reading since the last upload: the inverter stopped
+                # answering. Sending it again would make old values look live.
+                row = (None if read_at == last_read
+                       else build_upload_row(snapshot, read_at))
                 self._inverter_offline = row is None
                 if row is not None:
                     supabase_post("readings", [row], self._url, self._key)
+                    last_read = read_at
                     self._last_ok = time.time()
                     self._errors = 0
                     self._error_printed = 0

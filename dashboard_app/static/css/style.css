@@ -333,6 +333,9 @@ button, a, label, summary { -webkit-tap-highlight-color: transparent; touch-acti
 }
 .fnode-icon { width: 24px; height: 24px; color: var(--c); }
 .fnode-value { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.fnode-value.soc { font-size: 32px; line-height: 1.1; }
+.fnode-value.soc b { font-weight: 800; }
+.fnode-value.soc small { margin-left: 1px; font-size: 17px; color: var(--text-secondary); }
 .fnode.idle .fnode-icon { color: var(--text-tertiary); }
 .fcap { font-size: 14px; font-weight: 600; text-align: center; line-height: 1.3; }
 .fcap small { display: block; font-size: 12px; font-weight: 500; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
@@ -382,6 +385,8 @@ button, a, label, summary { -webkit-tap-highlight-color: transparent; touch-acti
 @container (max-width: 470px) {
     .flow { --node: 90px; --hub: 56px; --gap: 38px; }
     .fnode-value { font-size: 16px; }
+    .fnode-value.soc { font-size: 27px; }
+    .fnode-value.soc small { font-size: 15px; }
     .fnode-icon { width: 20px; height: 20px; }
     .fhub { border-radius: 17px; }
     .fhub svg { width: 26px; height: 26px; }
@@ -417,7 +422,7 @@ button, a, label, summary { -webkit-tap-highlight-color: transparent; touch-acti
 .field input::-webkit-inner-spin-button { display: none; }
 .field-unit { color: var(--text-tertiary); }
 
-/* ---------------- Grid charger ---------------- */
+/* ---------------- Grid switch ---------------- */
 .sonoff-btn {
     display: flex;
     align-items: center;

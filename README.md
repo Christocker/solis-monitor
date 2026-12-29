@@ -160,7 +160,7 @@ Pages:
 ## Data Logger (SQLite)
 
 While the dashboard is running, a background thread records every poll
-(one row per 2 seconds) to **`solis_history.db`** (SQLite, no extra
+(one row per inverter reading, about every 4 seconds) to **`solis_history.db`** (SQLite, no extra
 dependencies, built into Python). This gives you a usable historical
 record starting immediately, without waiting for the full Phase 4
 database work.
@@ -223,7 +223,7 @@ reading uses the first and every API request uses the second, so:
 
 * the laptop uploads every 10 s (`CLOUD_SYNC_INTERVAL` in `.env`; keep it at
   20 or less, because the site calls data older than 45 s offline). It still
-  records every 2 s locally;
+  records every inverter reading (about every 4 s) locally;
 * the relay queue is polled every 5 s and rule settings every 10 s;
 * an open website tab refreshes every 10 s, or every 60 s in the background;
 * `supabase/retention.sql` keeps 14 days of raw readings in the cloud and

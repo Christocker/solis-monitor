@@ -228,15 +228,15 @@ function updateFlow(snapshot) {
 
     // Battery: positive = supplying, negative = charging.
     roll("flow-solar-w", p.solar, (v) => watts0(v) + " W");
-    roll("flow-batt-w", battery == null ? null : Math.abs(battery), (v) => watts0(v) + " W");
     roll("flow-load-w", p.load, (v) => watts0(v) + " W");
     const gridValue = document.getElementById("flow-grid-w");
     if (offGrid) { gridValue._number = null; cancelAnimationFrame(gridValue._roll); setText(gridValue, "Off"); }
     else roll("flow-grid-w", p.grid == null ? null : Math.abs(p.grid), (v) => watts0(v) + " W");
 
     const soc = num(snapshot.battery.soc);
-    set("flow-batt-soc", soc == null ? NORMAL_DASH : soc.toFixed(0) + "%"
-        + (battery < -20 ? " \u00b7 charging" : battery > 20 ? " \u00b7 supplying" : ""));
+    set("flow-batt-soc", soc == null ? NORMAL_DASH : soc.toFixed(0));
+    set("flow-batt-note", battery == null ? "" : battery < -20 ? "Charging " + watts0(-battery) + " W"
+        : battery > 20 ? "Supplying " + watts0(battery) + " W" : "Idle");
     set("flow-solar-note", p.solar == null ? "" : p.solar > 20 ? "Producing" : "Not producing");
     set("flow-grid-note", offGrid ? "Disconnected" : p.grid > 0 ? "Importing" : p.grid < 0 ? "Exporting"
         : snapshot.grid.connected ? "Connected" : "");

@@ -135,6 +135,6 @@ document.addEventListener("DOMContentLoaded", () => {
     refreshTotalReadings();
     refreshSync();
     setInterval(() => { if (!document.hidden) loadSystem(); }, 10000);
-    setInterval(refreshTotalReadings, 60000);
-    setInterval(refreshSync, 30000);
+    setInterval(() => { if (!document.hidden) refreshTotalReadings(); }, 60000);
+    setInterval(() => { if (!document.hidden) refreshSync(); }, 30000);
 });

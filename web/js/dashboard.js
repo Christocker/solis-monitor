@@ -315,9 +315,9 @@ async function relayToggle() {
     if (!relayStatus) return;
 
     const want = relayStatus.state === "on" ? "off" : "on";
-    // Energising the grid charger is worth one confirming tap; turning it off
+    // Turning the grid switch on is worth one confirming tap; turning it off
     // is the safe direction and stays a single tap.
-    if (want === "on" && !await askConfirm("Turn on the grid charger?", "The battery will charge from the grid.", "Turn on")) return;
+    if (want === "on" && !await askConfirm("Turn on the grid switch?", "The battery will charge from the grid.", "Turn on")) return;
 
     relayBusy = true;
     relayPending = want;
@@ -573,7 +573,7 @@ function schedulePoll() {
     pollTimer = setTimeout(pollCycle, base);
 }
 document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { clearTimeout(pollTimer); pollCycle(); }
+    if (!document.hidden) { clearTimeout(pollTimer); pollCycle(); refreshTotals(); }
 });
 // Keep the "Updated Xs ago" label ticking between polls.
 setInterval(() => { if (lastGood && !document.hidden) updateLastUpdate(lastGood); }, 1000);
@@ -595,7 +595,15 @@ try {
 
 fetchRelayStatus(true).then(updateRelayUI).catch(() => {});
 pollCycle();
-refreshEnergy();
-setInterval(refreshEnergy, 60000);
-refreshLifetime();
-setInterval(refreshLifetime, 5 * 60 * 1000);
+
+// Totals: today's every minute, all-time every 5 minutes. Not in a background
+// tab; returning to the page updates whatever is due.
+let energyAt = 0, lifetimeAt = 0;
+function refreshTotals() {
+    if (document.hidden) return;
+    const now = Date.now();
+    if (now - energyAt >= 59000) { energyAt = now; refreshEnergy(); }
+    if (now - lifetimeAt >= 299000) { lifetimeAt = now; refreshLifetime(); }
+}
+refreshTotals();
+setInterval(refreshTotals, 10000);

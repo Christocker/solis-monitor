@@ -60,10 +60,11 @@ def main():
     reader.start()
 
     sync_started = False
+    last_read = None
     next_tick = time.monotonic()
     while True:
         try:
-            raw, errors = reader.get_raw_snapshot()
+            raw, errors, read_at = reader.get_timed_snapshot()
             identification = reader.get_identification()
             snapshot = normalize.build_snapshot(raw, errors, identification)
 
@@ -72,11 +73,13 @@ def main():
                 sync_started = True
                 print(" System identity synced.")
 
-            row = cs.build_upload_row(snapshot)
+            row = (None if read_at == last_read
+                   else cs.build_upload_row(snapshot, read_at))
             if row is None:
                 print("  inverter offline - nothing to upload")
             else:
                 cs.supabase_post("readings", [row], url, key)
+                last_read = read_at
                 print(f"  [{row['ts_iso']}] pv={row['pv_power']} "
                       f"soc={row['battery_soc']} grid={row['grid_voltage']} "
                       f"load={row['house_load'] or row['backup_load']}")
