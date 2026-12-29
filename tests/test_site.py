@@ -2,6 +2,7 @@
 
 import glob
 import gzip
+import json
 import os
 import re
 import shutil
@@ -147,6 +148,13 @@ class SiteTest(unittest.TestCase):
         for name, html in pages.items():
             used = set(re.findall(r'href="#(i-\w+)"', html))
             self.assertLessEqual(used, set(re.findall(r'<symbol id="(i-\w+)"', html)), name)
+
+    def test_both_vercel_configs_agree(self):
+        # Vercel reads the one in the project root; web/ has its own for
+        # deploying that folder by itself.
+        root = json.loads(read(ROOT, "vercel.json"))
+        self.assertEqual(root.pop("outputDirectory"), "web")
+        self.assertEqual(root, json.loads(read(WEB, "vercel.json")))
 
     def test_offline_files_exist(self):
         clean = {"": "index.html", "history": "history.html", "system": "system.html", "login": "login.html"}
