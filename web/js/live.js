@@ -235,8 +235,8 @@ function updateFlow(snapshot) {
 
     const soc = num(snapshot.battery.soc);
     set("flow-batt-soc", soc == null ? NORMAL_DASH : soc.toFixed(0));
-    set("flow-batt-note", battery == null ? "" : battery < -20 ? "Charging " + watts0(-battery) + " W"
-        : battery > 20 ? "Supplying " + watts0(battery) + " W" : "Idle");
+    roll("flow-batt-w", battery == null ? null : Math.abs(battery), (v) => watts0(v) + " W");
+    set("flow-batt-note", battery == null ? "" : battery < -20 ? "Charging" : battery > 20 ? "Supplying" : "Idle");
     set("flow-solar-note", p.solar == null ? "" : p.solar > 20 ? "Producing" : "Not producing");
     set("flow-grid-note", offGrid ? "Disconnected" : p.grid > 0 ? "Importing" : p.grid < 0 ? "Exporting"
         : snapshot.grid.connected ? "Connected" : "");
