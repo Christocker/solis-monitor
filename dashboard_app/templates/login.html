@@ -44,6 +44,7 @@
             border: 1px solid var(--border); background: transparent; color: var(--text);
             outline: none;
         }
+        input.pin { text-align: center; font-size: 26px; letter-spacing: .5em; text-indent: .5em; }
         input[type=password]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(0, 113, 227, .18); }
         button {
             margin-top: 14px; width: 100%; padding: 13px 14px; font-size: 15px;
@@ -76,13 +77,14 @@
             </svg>
         </div>
         <h1>Solis Monitor</h1>
-        <p>{% if public %}Enter the dashboard password.{% else %}This device isn't on the allowlist, so it needs the dashboard password.{% endif %}</p>
+        <p>{% if public %}Enter your {{ secret }} to open the dashboard.{% else %}This device isn't on the allowlist, so it needs the dashboard {{ secret }}.{% endif %}</p>
 
         {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
 
         <input type="hidden" name="next" value="{{ next }}">
-        <label for="password">Password</label>
+        <label for="password">{{ "PIN" if secret == "PIN" else "Password" }}</label>
         <input id="password" name="password" type="password" autocomplete="current-password"
+               {% if secret == "PIN" %}class="pin" inputmode="numeric" pattern="[0-9]*"{% endif %}
                autofocus required {% if not has_password %}disabled{% endif %}>
         <button type="submit" {% if not has_password %}disabled{% endif %}>Unlock</button>
 

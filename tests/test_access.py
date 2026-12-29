@@ -114,9 +114,30 @@ class InternetVisitorTest(unittest.TestCase):
             self.login(c, "wr\u00f6ng")
         self.assertIn(b"Too many attempts", self.login(c, "correct horse").data)
         self.assertEqual(self.login(c, "correct horse", "203.0.113.6").status_code, 302)
-        for n in range(30):
+        for n in range(20):
             self.login(c, "wrong", f"198.51.100.{n}")
-        self.assertIn(b"Too many attempts", self.login(c, "correct horse", "192.0.2.1").data)
+        locked = self.login(c, "correct horse", "192.0.2.1").data
+        self.assertIn(b"tries from the internet today", locked)
+
+    def test_internet_lock_lasts_a_day_and_spares_the_home_network(self):
+        now = access.time.time()
+        access._failures[access._PUBLIC] = [now - 3600] * 20
+        c = self.app.test_client()
+        self.assertEqual(self.login(c, "correct horse").status_code, 200)
+        home = c.post("/login", base_url="http://192.168.1.103:8080", data={"password": "correct horse"},
+                      environ_base={"REMOTE_ADDR": "192.168.1.77"})
+        self.assertEqual(home.status_code, 302)
+        access._failures[access._PUBLIC] = [now - 86401] * 20
+        self.assertEqual(self.login(c, "correct horse").status_code, 302)
+
+    def test_digits_are_asked_for_as_a_pin(self):
+        c = self.app.test_client()
+        page = lambda: c.get("/login", base_url=self.PUBLIC, headers=self.headers()).data
+        self.assertNotIn(b"PIN", page())
+        with mock.patch.object(access, "DASHBOARD_PASSWORD", "0000"):
+            self.assertIn(b'inputmode="numeric"', page())
+            self.assertIn(b"Wrong PIN.", self.login(c, "1111").data)
+            self.assertEqual(self.login(c, "0000").status_code, 302)
 
     def test_login_page_gives_nothing_away(self):
         page = self.app.test_client().get("/login", base_url=self.PUBLIC, headers=self.headers())

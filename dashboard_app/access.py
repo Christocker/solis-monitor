@@ -62,7 +62,10 @@ _local_cache = {"t": 0.0, "ips": set()}
 _fail_lock = threading.Lock()
 _failures = {}          # ip -> [timestamps]
 _PUBLIC = "all internet visitors"       # shared counter, see _rate_ok()
-_PUBLIC_MAX_TRIES = 30
+# A 4-digit PIN has 10,000 combinations. 20 wrong tries a day for the whole
+# internet means well over a year to go through them all.
+_PUBLIC_MAX_TRIES = 20
+_PUBLIC_WINDOW_S = 86400.0
 
 
 # ----------------------------------------------------------------------
@@ -184,13 +187,17 @@ def _rate_ok(ip, public=False):
     now = time.time()
     with _fail_lock:
         for key in list(_failures):
-            _failures[key] = [t for t in _failures[key]
-                              if now - t < DASHBOARD_LOGIN_WINDOW_S]
+            window = _PUBLIC_WINDOW_S if key == _PUBLIC else DASHBOARD_LOGIN_WINDOW_S
+            _failures[key] = [t for t in _failures[key] if now - t < window]
             if not _failures[key]:
                 del _failures[key]
-        if public and len(_failures.get(_PUBLIC, ())) >= _PUBLIC_MAX_TRIES:
-            return False
-        return len(_failures.get(ip, ())) < DASHBOARD_LOGIN_MAX_TRIES
+        return (len(_failures.get(ip, ())) < DASHBOARD_LOGIN_MAX_TRIES
+                and not (public and _public_locked()))
+
+
+def _public_locked():
+    """Sign-in from the internet is closed for now. Call with _fail_lock held."""
+    return len(_failures.get(_PUBLIC, ())) >= _PUBLIC_MAX_TRIES
 
 
 def _note_failure(ip, public=False):
@@ -313,13 +320,18 @@ def init_app(app):
         ip = _client_ip()
         mac = None if public else mac_for_ip(ip)
         nxt = _safe_next(request.values.get("next") or "/")
+        secret = "PIN" if DASHBOARD_PASSWORD.isdigit() else "password"
         error = None
 
         if request.method == "POST":
             if not DASHBOARD_PASSWORD:
-                error = "No dashboard password is configured on the server."
+                error = "No dashboard PIN is configured on the server."
             elif not _rate_ok(ip, public):
-                error = "Too many attempts. Wait a few minutes and try again."
+                with _fail_lock:
+                    locked = public and _public_locked()
+                error = ("Too many wrong tries from the internet today. Sign in "
+                         "on the home network, or try again tomorrow." if locked
+                         else "Too many attempts. Wait a few minutes and try again.")
             elif hmac.compare_digest(
                     request.form.get("password", "").encode("utf-8"),
                     DASHBOARD_PASSWORD.encode("utf-8")):
@@ -328,7 +340,7 @@ def init_app(app):
                 return redirect(nxt)
             else:
                 _note_failure(ip, public)
-                error = "Wrong password."
+                error = f"Wrong {secret}."
 
         return render_template(
             "login.html",
@@ -336,6 +348,7 @@ def init_app(app):
             ip=ip,
             mac=mac,
             public=public,
+            secret=secret,
             next=nxt,
             has_password=bool(DASHBOARD_PASSWORD),
             allowlist_size=len(_ALLOWED_MACS),

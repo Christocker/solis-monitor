@@ -367,7 +367,9 @@ The local dashboard is gated by MAC allowlist with a password fallback:
   password form at `/login`; API calls get `401 auth_required`.
 
 A MAC list is a convenience filter, not real security (MACs can be spoofed),
-so keep the password strong. The login page prints the detected MAC so it can
+so keep the password strong. A password of digits only is shown as a PIN.
+Visitors from the internet (Tailscale Funnel) share a limit of 20 wrong tries
+a day; the home network and signed-in devices are not affected. The login page prints the detected MAC so it can
 be copied into the allowlist. The hosted site is unaffected.
 
 ## Architecture (4 layers)
