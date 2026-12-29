@@ -686,7 +686,7 @@ async function relayToggle() {
                 ? "One command every 3 s \u2014 try again"
                 : "HTTP " + res.status);
         }
-        // The monitor polls every ~2 s; wait for it to reflect the change.
+        // The monitor polls every ~5 s; wait for it to reflect the change.
         for (let i = 0; i < 10; i++) {
             await new Promise((r) => setTimeout(r, 1500));
             const s = await fetchRelayStatus(true);
@@ -812,7 +812,7 @@ async function poll() {
 }
 
 // Today's energy totals are integrated from recorded history (not the live
-// snapshot) and refresh every 60s rather than on every 2s poll.
+// snapshot) and refresh every 60s rather than on every poll.
 function startOfTodayUnix() {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -965,17 +965,20 @@ async function refreshLifetime() {
 }
 
 // --- Polling with exponential backoff and visibility gating ---
-let pollDelay = 2000;
+// New data arrives every ~10 s; polling faster only fills the Supabase logs.
+const POLL_MS = 10000;
+const HIDDEN_POLL_MS = 60000;
+let pollDelay = POLL_MS;
 let pollTimer = null;
 
 async function pollCycle() {
     await poll();
-    pollDelay = anyError ? Math.min(pollDelay * 2, 30000) : 2000;
+    pollDelay = anyError ? Math.min(pollDelay * 2, 30000) : POLL_MS;
     schedulePoll();
 }
 function schedulePoll() {
     clearTimeout(pollTimer);
-    const base = document.hidden ? Math.max(pollDelay, 15000) : pollDelay;
+    const base = document.hidden ? Math.max(pollDelay, HIDDEN_POLL_MS) : pollDelay;
     pollTimer = setTimeout(pollCycle, base);
 }
 document.addEventListener("visibilitychange", () => {

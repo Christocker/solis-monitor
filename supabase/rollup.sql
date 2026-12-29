@@ -2,7 +2,8 @@
 -- Fast History: 1-minute rollup table
 -- ============================================================
 -- Run this file once in the Supabase SQL editor (paste the whole file).
--- It is additive: existing tables/data are untouched.
+-- It is additive: existing tables/data are untouched. It never gives the
+-- public (anon) key access and does not undo auth_lockdown.sql.
 --
 -- Why: `history_buckets()` aggregates the raw `readings` table. A month of
 -- 2-second samples is ~1.3M rows, which takes several seconds per call and
@@ -10,7 +11,7 @@
 -- `readings_1m` keeps the same information pre-aggregated per minute, so a
 -- full-archive query scans ~100k narrow rows instead of millions of wide ones.
 --
--- Maintenance: an AFTER INSERT/UPDATE/DELETE trigger rebuilds the affected
+-- Maintenance: an AFTER INSERT/UPDATE trigger rebuilds the affected
 -- minute on every new reading (a ~30-row aggregate), so the rollup stays in
 -- lock-step with the live data. The website uses `history_buckets_fast()`,
 -- which automatically falls back to `history_buckets()` for narrow windows
@@ -49,8 +50,6 @@ create table if not exists public.readings_1m (
 alter table public.readings_1m enable row level security;
 
 drop policy if exists "readings_1m public read" on public.readings_1m;
-create policy "readings_1m public read"
-    on public.readings_1m for select using (true);
 
 -- The trigger writes through a SECURITY DEFINER function (owner = postgres),
 -- so this policy is only a belt-and-braces fallback for direct service writes.
@@ -60,7 +59,7 @@ create policy "readings_1m service write"
     to service_role
     using (true) with check (true);
 
-grant select on public.readings_1m to anon, authenticated;
+revoke all on public.readings_1m from anon;
 grant select, insert, update, delete on public.readings_1m to service_role;
 
 -- ------------------------------------------------------------
@@ -125,7 +124,7 @@ $$;
 -- The refresh helper is internal: only the trigger (definer) and the owner
 -- need it. Do not expose a generic "rebuild any range" endpoint to clients.
 revoke all on function public.readings_rollup_refresh(double precision, double precision)
-    from public;
+    from public, anon, authenticated;
 grant execute on function public.readings_rollup_refresh(double precision, double precision)
     to service_role;
 
@@ -156,6 +155,8 @@ end $$;
 -- ------------------------------------------------------------
 -- 4. Keep it current: one aggregate per inserted reading
 -- ------------------------------------------------------------
+-- DELETE is deliberately NOT a trigger event: retention.sql deletes old raw
+-- rows, and rebuilding their minutes would erase the per-minute history too.
 create or replace function public.readings_rollup_touch()
 returns trigger
 language plpgsql
@@ -165,7 +166,7 @@ as $$
 declare
     m double precision;
 begin
-    m := floor(coalesce(new.ts_unix, old.ts_unix) / 60) * 60;
+    m := floor(new.ts_unix / 60) * 60;
     perform public.readings_rollup_refresh(m, m + 60);
     return null;
 end;
@@ -173,7 +174,7 @@ $$;
 
 drop trigger if exists readings_rollup_touch on public.readings;
 create trigger readings_rollup_touch
-    after insert or update or delete on public.readings
+    after insert or update on public.readings
     for each row execute function public.readings_rollup_touch();
 
 -- ------------------------------------------------------------
@@ -218,9 +219,20 @@ declare
     w double precision;
     r_first double precision;
     r_last double precision;
+    raw_first double precision;
+    raw_purged boolean;
 begin
-    select coalesce(p_start, (select min(ts_unix) from public.readings)),
-           coalesce(p_end,   (select max(ts_unix) from public.readings))
+    -- (Qualify with a table alias: `bucket_ts` is also an output column name
+    -- here, and PL/pgSQL would otherwise substitute the variable.)
+    select (select m.bucket_ts from public.readings_1m m
+             order by m.bucket_ts asc limit 1),
+           (select m.bucket_ts from public.readings_1m m
+             order by m.bucket_ts desc limit 1),
+           (select min(ts_unix) from public.readings)
+      into r_first, r_last, raw_first;
+
+    select coalesce(p_start, least(r_first, raw_first)),
+           coalesce(p_end,   (select max(ts_unix) from public.readings), r_last + 60)
       into s, e;
 
     if s is null or e is null or e <= s then
@@ -229,9 +241,15 @@ begin
 
     w := (e - s) / n;
 
+    -- True when the window reaches back past the raw rows that retention.sql
+    -- keeps: only the rollup still has that data.
+    raw_purged := r_first is not null
+        and (raw_first is null
+             or (r_first < raw_first - 60 and s < raw_first));
+
     -- Narrow buckets stay raw so the chart is exact (the rollup is minute
     -- granular and a row cannot be split across two buckets).
-    if w < 900 then
+    if w < 900 and not raw_purged then
         return query
             select h.bucket_ts, h.samples, h.grid_seconds,
                    h.pv_power, h.pv1_voltage, h.pv1_current,
@@ -245,14 +263,8 @@ begin
     end if;
 
     -- Rollup not built/caught up yet? Fall back to the raw aggregation.
-    -- (Qualify with a table alias: `bucket_ts` is also an output column name
-    -- here, and PL/pgSQL would otherwise substitute the variable.)
-    select (select m.bucket_ts from public.readings_1m m
-             order by m.bucket_ts asc limit 1),
-           (select m.bucket_ts from public.readings_1m m
-             order by m.bucket_ts desc limit 1)
-      into r_first, r_last;
-    if r_first is null or r_first > s + 60 or r_last < e - 240 then
+    if not raw_purged
+       and (r_first is null or r_first > s + 60 or r_last < e - 240) then
         return query
             select h.bucket_ts, h.samples, h.grid_seconds,
                    h.pv_power, h.pv1_voltage, h.pv1_current,
@@ -297,8 +309,11 @@ $$;
 alter function public.history_buckets_fast(double precision, double precision, integer)
     set statement_timeout = '25s';
 
+-- The function was just recreated, so its default PUBLIC/anon EXECUTE is back.
+revoke execute on function public.history_buckets_fast(double precision, double precision, integer)
+    from public, anon;
 grant execute on function public.history_buckets_fast(double precision, double precision, integer)
-    to anon, authenticated, service_role;
+    to authenticated, service_role;
 
 -- Hint PostgREST to pick up the new functions right away.
 notify pgrst, 'reload schema';

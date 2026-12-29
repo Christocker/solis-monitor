@@ -1,1146 +1,990 @@
 /* ============================================================
-   History page — fetch recorded readings (local API or Supabase via the
-   deployment-specific common.js) and render charts + summary statistics.
-   Data-driven: every available field is charted with its unit.
+   History page: one large chart, a period (hour ... all) that you step
+   through, and drag/pinch to zoom.
+
+   This file is identical in web/ and dashboard_app/static/. Data comes from
+   the deployment-specific common.js: fetchReadings, fetchHistoryBuckets and
+   fetchHistoryBounds. The HistoryTime and HistoryEnergy parts are pure and
+   covered by tests/test_history_page.py.
    ============================================================ */
 
-const charts = {};
-let lastRows = [];
+/* ---------------- Time periods (local calendar) ---------------- */
+const HistoryTime = (() => {
+    const HOUR = 3600, DAY = 86400;
+    const PERIODS = ["hour", "day", "week", "month", "year"];
+    const sec = (d) => d.getTime() / 1000;
 
-// Chart colors come from the CSS design tokens so light/dark stay in sync.
-function getChartColors() {
-    const cs = getComputedStyle(document.documentElement);
-    const v = (name, fallback) => (cs.getPropertyValue(name) || fallback).trim() || fallback;
-    return {
-        solar: v("--solar", "#ff9500"),
-        load: v("--load", "#af52de"),
-        battery: v("--battery", "#34c759"),
-        grid: v("--grid", "#0071e3"),
-        teal: v("--teal", "#30b0c7"),
-        text: v("--text-tertiary", "#6e6e73"),
-        gridLine: v("--hairline", "rgba(0, 0, 0, 0.08)"),
-        tooltipBg: v("--surface", "#ffffff"),
-    };
-}
-let COLORS = getChartColors();
-
-/* ---------------- Chart factory ---------------- */
-
-function baseOptions(yTitle) {
-    return {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: { duration: 700, easing: "easeOutQuart" },
-        interaction: { mode: "nearest", intersect: false },
-        plugins: {
-            legend: { display: false },
-            tooltip: {
-                backgroundColor: COLORS.tooltipBg, titleColor: COLORS.text,
-                bodyColor: COLORS.text, borderColor: COLORS.gridLine,
-                borderWidth: 1, cornerRadius: 10, padding: 10,
-                displayColors: false,
-                callbacks: {
-                    label: (ctx) => {
-                        const v = ctx.parsed.y;
-                        if (v == null) return "";
-                        const def = CHART_DEFS.find((d) => d.id === ctx.chart.canvas.id);
-                        const unit = def ? " " + def.unit : "";
-                        return " " + v.toFixed(3) + unit;
-                    },
-                },
-            },
-        },
-        scales: {
-            x: { grid: { color: COLORS.gridLine },
-                 ticks: { color: COLORS.text, maxTicksLimit: 8, font: { size: 11 } } },
-            y: { title: { display: true, text: yTitle, color: COLORS.text, font: { size: 11 } },
-                 grid: { color: COLORS.gridLine },
-                 ticks: { color: COLORS.text, font: { size: 11 } }, beginAtZero: true },
-        },
-    };
-}
-
-function makeAreaChart(canvasId, color) {
-    const ctx = document.getElementById(canvasId);
-    if (!ctx) return null;
-    const g = ctx.getContext("2d").createLinearGradient(0, 0, 0, 300);
-    g.addColorStop(0, color + "55");
-    g.addColorStop(1, color + "00");
-    return new Chart(ctx, {
-        type: "line",
-        data: { labels: [], datasets: [] },
-        options: { ...baseOptions(),
-            elements: { line: { tension: 0.35, borderWidth: 2.5, borderColor: color,
-                                fill: true, backgroundColor: g },
-                        point: { radius: 0, hoverRadius: 4 } } },
-    });
-}
-
-function makeLineChart(canvasId, color) {
-    const ctx = document.getElementById(canvasId);
-    if (!ctx) return null;
-    return new Chart(ctx, {
-        type: "line",
-        data: { labels: [], datasets: [] },
-        options: { ...baseOptions(),
-            elements: { line: { tension: 0.35, borderWidth: 2.5, borderColor: color, fill: false },
-                        point: { radius: 0, hoverRadius: 4 } } },
-    });
-}
-
-function makeBarChart(canvasId, positiveColor, negativeColor) {
-    const ctx = document.getElementById(canvasId);
-    if (!ctx) return null;
-    return new Chart(ctx, {
-        type: "bar",
-        data: { labels: [], datasets: [] },
-        options: { ...baseOptions(),
-            elements: { bar: { borderRadius: 3, borderSkipped: false,
-                backgroundColor: (context) => {
-                    const v = context.raw || 0;
-                    return v >= 0 ? positiveColor + "cc" : negativeColor + "cc";
-                } } } },
-    });
-}
-
-/* ---------------- Chart definitions ----------------
-   id       : canvas element id
-   title    : chart card title
-   col      : readings column
-   unit     : display unit (also the y-axis title)
-   type     : area | line | bar
-   color    : accent color
-   negColor : (bar only) color for negative values
-   group    : 1=solar, 2=grid, 3=battery, 4=load (controls ordering)
----------------------------------------------------- */
-const CHART_DEFS = [
-    { id: "chart-pv", title: "PV Power", col: "pv_power", unit: "W",
-      type: "area", color: "solar", group: 1 },
-    { id: "chart-pv1-v", title: "PV1 Voltage", col: "pv1_voltage", unit: "V",
-      type: "line", color: "solar", group: 1 },
-    { id: "chart-pv1-a", title: "PV1 Current", col: "pv1_current", unit: "A",
-      type: "line", color: "solar", group: 1 },
-    { id: "chart-pv2-v", title: "PV2 Voltage", col: "pv2_voltage", unit: "V",
-      type: "line", color: "solar", group: 1 },
-    { id: "chart-pv2-a", title: "PV2 Current", col: "pv2_current", unit: "A",
-      type: "line", color: "solar", group: 1 },
-
-    { id: "chart-grid-v", title: "Grid Voltage", col: "grid_voltage", unit: "V",
-      type: "line", color: "grid", group: 2 },
-    { id: "chart-grid-f", title: "Grid Frequency", col: "grid_frequency", unit: "Hz",
-      type: "line", color: "grid", group: 2 },
-
-    { id: "chart-batt-v", title: "Battery Voltage", col: "battery_voltage", unit: "V",
-      type: "line", color: "battery", group: 3 },
-    { id: "chart-batt-a", title: "Battery Current", col: "battery_current", unit: "A",
-      type: "line", color: "battery", group: 3 },
-    { id: "chart-batt-w", title: "Battery Power", col: "battery_power", unit: "W",
-      type: "line", color: "battery", group: 3 },
-    { id: "chart-soc", title: "Battery SOC", col: "battery_soc", unit: "%",
-      type: "line", color: "battery", group: 3 },
-    { id: "chart-soh", title: "Battery SOH", col: "battery_soh", unit: "%",
-      type: "line", color: "teal", group: 3 },
-
-    { id: "chart-house-load", title: "House Load", col: "house_load", unit: "W",
-      type: "area", color: "load", group: 4 },
-    { id: "chart-backup-load", title: "Backup Load", col: "backup_load", unit: "W",
-      type: "area", color: "load", group: 4 },
-];
-
-/* ---------------- Stat definitions ---------------- */
-// Format a stat: numbers to 3 dp, but "—" when there is no data (never 0).
-function fmt3(v) {
-    return (v == null || isNaN(v)) ? NORMAL_DASH : Number(v).toFixed(3);
-}
-
-const STAT_DEFS = [
-    { id: "stat-pv-kwh", label: "PV Generation", unit: "kWh", fn: (rows) => fmt3(sumEnergy(rows, "pv_power")) },
-    { id: "stat-pv-avg", label: "Avg PV Power", unit: "W", fn: (rows) => fmt3(avgOf(rows, "pv_power")) },
-    { id: "stat-pv-peak", label: "Peak PV Power", unit: "W", fn: (rows) => fmt3(maxOf(rows, "pv_power")) },
-    { id: "stat-pv1-v-avg", label: "Avg PV1 Voltage", unit: "V", fn: (rows) => fmt3(avgOf(rows, "pv1_voltage")) },
-    { id: "stat-pv2-v-avg", label: "Avg PV2 Voltage", unit: "V", fn: (rows) => fmt3(avgOf(rows, "pv2_voltage")) },
-
-    { id: "stat-grid-v-avg", label: "Avg Grid Voltage", unit: "V", fn: (rows) => fmt3(avgOf(rows, "grid_voltage")) },
-    { id: "stat-grid-f-avg", label: "Avg Grid Frequency", unit: "Hz", fn: (rows) => fmt3(avgOf(rows, "grid_frequency")) },
-    { id: "stat-grid-time", label: "Grid Time", unit: "min", fn: (rows) => fmt3(gridMinutes(rows)) },
-
-    { id: "stat-batt-v-avg", label: "Avg Battery Voltage", unit: "V", fn: (rows) => fmt3(avgOf(rows, "battery_voltage")) },
-    { id: "stat-batt-a-avg", label: "Avg Battery Current", unit: "A", fn: (rows) => fmt3(avgOf(rows, "battery_current")) },
-    { id: "stat-batt-w-avg", label: "Avg Battery Power", unit: "W", fn: (rows) => fmt3(avgOf(rows, "battery_power")) },
-    { id: "stat-soc-avg", label: "Avg Battery SOC", unit: "%", fn: (rows) => fmt3(avgOf(rows, "battery_soc")) },
-    { id: "stat-soh-avg", label: "Avg Battery SOH", unit: "%", fn: (rows) => fmt3(avgOf(rows, "battery_soh")) },
-
-    { id: "stat-house-avg", label: "Avg House Load", unit: "W", fn: (rows) => fmt3(avgOf(rows, "house_load")) },
-    { id: "stat-backup-avg", label: "Avg Backup Load", unit: "W", fn: (rows) => fmt3(avgOf(rows, "backup_load")) },
-];
-
-function makeOverviewChart() {
-    const ctx = document.getElementById("chart-overview");
-    if (!ctx) return null;
-    const opts = baseOptions("Power (W)");
-    opts.plugins.legend = { display: true,
-        labels: { color: COLORS.text, boxWidth: 10, font: { size: 11 } } };
-    opts.interaction = { mode: "index", intersect: false };
-    opts.scales.y2 = {
-        position: "right", beginAtZero: true, max: 100,
-        grid: { drawOnChartArea: false },
-        ticks: { color: COLORS.text, font: { size: 11 } },
-        title: { display: true, text: "SOC (%)", color: COLORS.text, font: { size: 11 } },
-    };
-    const ds = (label, color, axis, extra) => Object.assign({
-        label, data: [], borderColor: color, tension: 0.35, borderWidth: 2,
-        pointRadius: 0, yAxisID: axis || "y",
-    }, extra || {});
-    return new Chart(ctx, {
-        type: "line",
-        data: { labels: [], datasets: [
-            ds("PV Power", COLORS.solar, "y", { backgroundColor: COLORS.solar + "22", fill: true }),
-            ds("Load", COLORS.load, "y"),
-            ds("Battery", COLORS.battery, "y"),
-            ds("SOC", COLORS.teal, "y2", { borderDash: [4, 4] }),
-        ] },
-        options: opts,
-    });
-}
-
-function initCharts() {
-    for (const def of CHART_DEFS) {
-        const color = COLORS[def.color] || def.color;
-        if (def.type === "area") charts[def.id] = makeAreaChart(def.id, color);
-        else if (def.type === "bar") charts[def.id] = makeBarChart(def.id, color, COLORS.grid);
-        else charts[def.id] = makeLineChart(def.id, color);
+    // Calendar start of the unit containing `ts` (weeks start on Monday).
+    function floor(ts, unit) {
+        const d = new Date(ts * 1000);
+        if (unit === "10min") { d.setMinutes(Math.floor(d.getMinutes() / 10) * 10, 0, 0); return sec(d); }
+        if (unit === "hour") { d.setMinutes(0, 0, 0); return sec(d); }
+        d.setHours(0, 0, 0, 0);
+        if (unit === "week") d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+        if (unit === "month") d.setDate(1);
+        if (unit === "year") d.setMonth(0, 1);
+        return sec(d);
     }
-    const ov = makeOverviewChart();
-    if (ov) charts["chart-overview"] = ov;
-    for (const id of Object.keys(charts)) enableChartPan(id);
-}
 
-/* ---------------- View handling ---------------- */
-// Each view sets the time window and the aggregation bucket size.
-let currentView = "minutes";
-// End of the visible window. null = "live" (now); a value pins the window to
-// a past moment so the Seconds/Minutes views can be explored backwards
-// through the whole recording.
-let anchorUnix = null;
-// Free-form window set by dragging the timeline (or panning a chart):
-// { start, end } in UNIX seconds. When null the preset view defines it.
-let customWindow = null;
-// Full recorded range { min, max }, loaded once from the history meta API.
-let historyBounds = null;
-// Windows ending this close to the newest sample count as "live" and follow
-// new data automatically.
-const LIVE_EDGE_SECONDS = 60;
-// Never zoom in closer than one minute (the logger samples every ~2 s).
-const TIMELINE_MIN_SPAN = 60;
-// >0 while a window is being dragged (timeline or chart). Preview loads then
-// animate instantly and must not snap the overlay back to a stale range.
-let windowDragActive = 0;
+    // Move a calendar start by n units. Uses the calendar, not a fixed number
+    // of seconds, so months and daylight-saving days have the right length.
+    function add(ts, unit, n) {
+        if (unit === "10min") return ts + 600 * n;
+        if (unit === "hour") return ts + HOUR * n;
+        const d = new Date(ts * 1000);
+        if (unit === "day") d.setDate(d.getDate() + n);
+        if (unit === "week") d.setDate(d.getDate() + 7 * n);
+        if (unit === "month") d.setMonth(d.getMonth() + n);
+        if (unit === "year") d.setFullYear(d.getFullYear() + n);
+        return sec(d);
+    }
 
-function beginWindowDrag() { windowDragActive += 1; }
-function endWindowDrag() { windowDragActive = Math.max(0, windowDragActive - 1); }
+    // The window of a period. anchor null = the current one; the current hour
+    // is the last 60 minutes, everything else is a calendar period.
+    function range(period, anchor, now, bounds) {
+        if (period === "all") {
+            const start = bounds ? bounds.min : now - DAY;
+            return { start, end: Math.max(now, start + HOUR) };
+        }
+        if (period === "hour" && anchor == null) return { start: now - HOUR, end: now };
+        const start = floor(anchor == null ? now : anchor, period);
+        const r = { start, end: add(start, period, 1) };
+        if (period === "year") {            // skip the empty part of the year
+            if (bounds && bounds.min > r.start && bounds.min < r.end) r.start = floor(bounds.min, "day");
+            if (now > r.start && now < r.end) r.end = now;
+        }
+        return r;
+    }
 
-const VIEWS = {
-    seconds: { label: "Seconds", window: 600,      points: 300, raw: true },     // 10 min @ 2s
-    minutes: { label: "Minutes", window: 10800,    points: 360, buckets: 720 },  //  3 h
-    hours:   { label: "Hours",   window: 604800,   points: 336, buckets: 672 },  //  7 d
-    days:    { label: "Days",    window: 2592000,  points: 240, buckets: 720 },  // 30 d
-    months:  { label: "Months",  window: 31536000, points: 365, buckets: 900 },  // 365 d
-    all:     { label: "All",     window: null,     points: 300, buckets: 600 },  // first record -> now
+    // Tick positions on round local times, at most about `max` of them.
+    function ticks(start, end, max) {
+        const span = end - start;
+        const minutes = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720];
+        const step = minutes.find((m) => span / (m * 60) <= max);
+        const out = [];
+        if (step) {
+            for (let day = floor(start, "day"); day < end; day = add(day, "day", 1)) {
+                const next = add(day, "day", 1);
+                for (let t = day; t < next && t <= end; t += step * 60) {
+                    if (t >= start) out.push(t);
+                }
+            }
+            if (floor(end, "day") === end) out.push(end);
+            return { unit: "time", values: out };
+        }
+        const days = [1, 2, 3, 7, 14].find((n) => span / (n * DAY) <= max);
+        if (days) {
+            const from = floor(start, days === 7 || days === 14 ? "week" : "day");
+            for (let t = from; t <= end; t = add(t, "day", days)) if (t >= start) out.push(t);
+            return { unit: "day", values: out };
+        }
+        const months = [1, 2, 3, 6, 12].find((n) => span / (n * 30.4 * DAY) <= max) || 24;
+        for (let t = floor(start, "year"); t <= end; t = add(t, "month", months)) if (t >= start) out.push(t);
+        return { unit: "month", values: out };
+    }
+
+    return { HOUR, DAY, PERIODS, floor, add, range, ticks };
+})();
+
+/* ---------------- Energy maths ---------------- */
+const HistoryEnergy = (() => {
+    // Longest interval to integrate across: anything longer is missing data
+    // and must never be turned into energy.
+    function maxGap(rows) {
+        if (rows.length < 2) return 0;
+        const gaps = [];
+        for (let i = 1; i < rows.length; i++) gaps.push(rows[i].ts_unix - rows[i - 1].ts_unix);
+        gaps.sort((a, b) => a - b);
+        const median = Math.max(1, gaps[Math.floor(gaps.length / 2)]);
+        // Raw rows come every few seconds; tolerate short hiccups there.
+        return rows[0].samples == null ? Math.max(300, median * 1.5) : median * 1.5;
+    }
+
+    // Calls fn(t0, t1, p0, p1) for every trustworthy interval of a power column.
+    function intervals(rows, col, fn) {
+        const limit = maxGap(rows);
+        for (let i = 1; i < rows.length; i++) {
+            const a = rows[i - 1], b = rows[i], dt = b.ts_unix - a.ts_unix;
+            if (a[col] == null || b[col] == null || !(dt > 0) || dt > limit) continue;
+            fn(a.ts_unix, b.ts_unix, a[col], b[col]);
+        }
+    }
+
+    // kWh of a column. sign 1 / -1 keeps only that direction (battery).
+    function total(rows, col, sign) {
+        let ws = 0, any = false;
+        intervals(rows, col, (t0, t1, p0, p1) => {
+            const e = (p0 + p1) / 2 * (t1 - t0);
+            any = true;
+            if (!sign) ws += e;
+            else if (e * sign > 0) ws += e * sign;
+        });
+        return any ? ws / 3.6e6 : null;
+    }
+
+    function binUnit(span) {
+        if (span <= 3 * 3600) return "10min";
+        if (span <= 2.1 * 86400) return "hour";
+        if (span <= 93 * 86400) return "day";
+        return "month";
+    }
+
+    // kWh per calendar bin. An interval crossing a boundary is split by time.
+    function bins(rows, start, end, unit, series) {
+        const starts = [];
+        for (let t = HistoryTime.floor(start, unit); t < end; t = HistoryTime.add(t, unit, 1)) starts.push(t);
+        const values = series.map(() => starts.map(() => null));
+        series.forEach(({ col, sign }, s) => {
+            let k = 0;
+            intervals(rows, col, (t0, t1, p0, p1) => {
+                const mean = (p0 + p1) / 2;
+                const power = !sign ? mean : Math.max(0, mean * sign);
+                while (k + 1 < starts.length && starts[k + 1] <= t0) k++;
+                for (let j = k; j < starts.length && starts[j] < t1; j++) {
+                    const binEnd = j + 1 < starts.length ? starts[j + 1] : Infinity;
+                    const dt = Math.min(t1, binEnd) - Math.max(t0, starts[j]);
+                    if (dt > 0) values[s][j] = (values[s][j] || 0) + power * dt / 3.6e6;
+                }
+            });
+        });
+        return { starts, values };
+    }
+
+    return { maxGap, total, bins, binUnit };
+})();
+
+/* ---------------- What can be shown ---------------- */
+// Battery power: positive = discharging into the house, negative = charging.
+const METRICS = {
+    power: { series: [
+        { col: "pv_power", label: "Solar", color: "solar", unit: "W", fill: true },
+        { col: "load_power", label: "House use", color: "load", unit: "W" },
+        { col: "battery_power", label: "Battery", color: "battery", unit: "W", battery: true },
+    ] },
+    energy: { bars: true, series: [
+        { col: "pv_power", label: "Solar", color: "solar", unit: "kWh" },
+        { col: "load_power", label: "House use", color: "load", unit: "kWh" },
+        { col: "battery_power", sign: -1, label: "Battery charged", color: "battery", unit: "kWh", off: true },
+        { col: "battery_power", sign: 1, label: "Battery used", color: "teal", unit: "kWh", off: true },
+    ] },
+    soc: { min: 0, max: 100, series: [
+        { col: "battery_soc", label: "Battery level", color: "battery", unit: "%", fill: true },
+        { col: "battery_soh", label: "Battery health", color: "teal", unit: "%", off: true },
+    ] },
+    panels: { series: [
+        { col: "pv1_voltage", label: "PV1 voltage", color: "solar", unit: "V" },
+        { col: "pv2_voltage", label: "PV2 voltage", color: "load", unit: "V" },
+        { col: "pv1_current", label: "PV1 current", color: "solar", unit: "A", dash: true, off: true },
+        { col: "pv2_current", label: "PV2 current", color: "load", unit: "A", dash: true, off: true },
+    ] },
+    battery: { series: [
+        { col: "battery_voltage", label: "Voltage", color: "battery", unit: "V" },
+        { col: "battery_current", label: "Current", color: "teal", unit: "A", dash: true },
+    ] },
+    grid: { series: [
+        { col: "grid_voltage", label: "Voltage", color: "grid", unit: "V" },
+        { col: "grid_frequency", label: "Frequency", color: "teal", unit: "Hz", dash: true, off: true },
+    ] },
+    loads: { series: [
+        { col: "house_load", label: "House port", color: "load", unit: "W" },
+        { col: "backup_load", label: "Backup port", color: "teal", unit: "W" },
+    ] },
 };
 
-// End time of the visible window (now when live, else the pinned anchor).
-function windowEnd() {
-    return anchorUnix == null ? Date.now() / 1000 : anchorUnix;
-}
+const DETAIL_ROWS = [
+    ["Solar power", "pv_power", "W"], ["House use", "load_power", "W"],
+    ["House port", "house_load", "W"], ["Backup port", "backup_load", "W"],
+    ["Battery power", "battery_power", "W"], ["Battery level", "battery_soc", "%"],
+    ["Battery health", "battery_soh", "%"], ["Battery voltage", "battery_voltage", "V"],
+    ["Battery current", "battery_current", "A"],
+    ["PV1 voltage", "pv1_voltage", "V"], ["PV1 current", "pv1_current", "A"],
+    ["PV2 voltage", "pv2_voltage", "V"], ["PV2 current", "pv2_current", "A"],
+    ["Grid voltage", "grid_voltage", "V"], ["Grid frequency", "grid_frequency", "Hz"],
+];
 
-function viewRange(view) {
-    if (customWindow) {
-        // Live windows keep their length but follow the newest data.
-        if (anchorUnix == null) {
-            const span = customWindow.end - customWindow.start;
-            const end = windowEnd();
-            return { start: end - span, end: end };
-        }
-        return { start: customWindow.start, end: customWindow.end };
-    }
-    const w = VIEWS[view].window;
-    if (w == null) return { start: null, end: null };   // full recorded range
-    const end = windowEnd();
-    let start = end - w;
-    const b = timelineBounds();
-    if (b && start < b.min) start = b.min;   // never ask before the first sample
-    return { start: start, end: end };
-}
+/* ---------------- State ---------------- */
+const MIN_ZOOM_S = 300;
+const state = {
+    period: "day",
+    anchor: null,        // a time inside the chosen period; null = current
+    zoom: null,          // { start, end } inside/around the period
+    metric: "power",
+    hidden: {},          // series switched on/off by hand: "metric:label" -> bool
+};
+let bounds = null;       // { min, max } of the whole recording
+let rows = [];           // rows on screen
+let shown = null;        // the window those rows were loaded for
+let chart = null;
+let bins = null;         // energy bars on screen
+let hoverX = null;       // time (or bar index) under the cursor
+let selection = null;    // { from, to } in px while dragging a zoom area
+let loadToken = 0;
+let lastLoadAt = 0;
 
-// Length of a range in seconds, or null for the full recorded range.
-function rangeSpan(rng) {
-    return (rng.start == null || rng.end == null) ? null : rng.end - rng.start;
-}
+const $ = (id) => document.getElementById(id);
+const nowS = () => Date.now() / 1000;
+const baseRange = () => HistoryTime.range(state.period, state.anchor, nowS(), bounds);
+const currentRange = () => state.zoom || baseRange();
+const isCurrent = (r) => r.end >= nowS() - 60;
 
-// True when the window is pinned to (or effectively at) the newest data.
-function isLiveRange(rng) {
-    if (anchorUnix != null) return false;
-    if (rng.end == null) return true;
-    const maxT = (historyBounds && historyBounds.max) || Date.now() / 1000;
-    return rng.end >= maxT - LIVE_EDGE_SECONDS;
-}
-
-function timeLabel(ts, mode) {
+/* ---------------- Formatting ---------------- */
+const fmtTime = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function fmtDate(ts, opts) {
     const d = new Date(ts * 1000);
-    const pad = (n) => String(n).padStart(2, "0");
-    const hh = pad(d.getHours()), mm = pad(d.getMinutes()), ss = pad(d.getSeconds());
-    switch (mode) {
-        case "seconds": return hh + ":" + mm + ":" + ss;
-        case "minutes": return hh + ":" + mm;
-        case "hours": return (d.getMonth() + 1) + "/" + d.getDate() + " " + hh + ":00";
-        case "months": return d.toLocaleDateString(undefined, { month: "short", year: "numeric" });
-        case "all": return (d.getMonth() + 1) + "/" + d.getDate() + " " + hh + ":" + mm;
-        default: return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+    const o = Object.assign({ month: "short", day: "numeric" }, opts);
+    if (d.getFullYear() !== new Date().getFullYear()) o.year = "numeric";
+    return d.toLocaleDateString([], o);
+}
+const fmtFull = (ts) => new Date(ts * 1000).toLocaleDateString([],
+    { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+
+function fmtNumber(v, unit) {
+    if (v == null || !isFinite(v)) return NORMAL_DASH;
+    const digits = unit === "W" || unit === "%" ? 0
+        : unit === "kWh" ? (Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2)
+        : unit === "Hz" ? 2 : 1;
+    const text = v.toLocaleString([], { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    return text === "-0" ? "0" : text;
+}
+const fmtValue = (v, unit) => v == null ? NORMAL_DASH : fmtNumber(v, unit) + " " + unit;
+
+function fmtDuration(seconds) {
+    if (seconds == null) return NORMAL_DASH;
+    const m = Math.round(seconds / 60);
+    if (m < 60) return m + " min";
+    if (m < 48 * 60) return Math.floor(m / 60) + " h " + (m % 60) + " min";
+    return Math.round(m / 60).toLocaleString() + " h";
+}
+
+function spanText(a, b) {
+    const sameDay = HistoryTime.floor(a, "day") === HistoryTime.floor(b - 1, "day");
+    if (sameDay) return fmtTime(a) + " \u2013 " + fmtTime(b);
+    if (b - a < 3 * HistoryTime.DAY) return fmtDate(a) + ", " + fmtTime(a) + " \u2013 " + fmtDate(b) + ", " + fmtTime(b);
+    return fmtDate(a) + " \u2013 " + fmtDate(b - 1);
+}
+
+// Title and small second line for the visible window.
+function describe() {
+    const r = currentRange(), now = nowS();
+    if (state.zoom) {
+        const oneDay = HistoryTime.floor(r.start, "day") === HistoryTime.floor(r.end - 1, "day");
+        return [spanText(r.start, r.end), (oneDay ? fmtFull(r.start) + " \u00b7 " : "") + "zoomed in"];
     }
-}
-
-// Finest sensible label for a free-form span. Preset views keep their own
-// label style; a dragged window picks whichever reads best at its length.
-function labelModeForSpan(span, fallback) {
-    if (span == null) return fallback;
-    if (span <= 900) return "seconds";
-    if (span <= 6 * 3600) return "minutes";
-    if (span <= 8 * 86400) return "hours";
-    if (span <= 90 * 86400) return "days";
-    return "months";
-}
-
-function aggregate(rows, labelMode, points, col) {
-    if (rows.length === 0) return { labels: [], data: [] };
-    // Never create more buckets than there are rows, otherwise sparse ranges
-    // render as (invisible) isolated points on an otherwise blank chart.
-    const n = Math.min(points, rows.length);
-    const first = rows[0].ts_unix;
-    const last = rows[rows.length - 1].ts_unix;
-    const span = Math.max(1, last - first);
-    const bucket = span / n;
-    const labels = [], data = [];
-    for (let i = 0; i < n; i++) {
-        const bStart = first + i * bucket;
-        // The final bucket must include the newest row (bEnd == last).
-        const bEnd = (i === n - 1) ? last + 1 : first + (i + 1) * bucket;
-        let sum = 0, weight = 0;
-        for (const r of rows) {
-            if (r.ts_unix >= bStart && r.ts_unix < bEnd && r[col] != null) {
-                const w = (r.samples != null) ? r.samples : 1;
-                sum += r[col] * w;
-                weight += w;
-            }
+    const current = state.period !== "all" && now >= r.start && now <= r.end;
+    switch (state.period) {
+        case "hour":
+            return [state.anchor == null ? "Last hour" : spanText(r.start, r.end), fmtFull(r.start)];
+        case "day": {
+            const yesterday = HistoryTime.add(HistoryTime.floor(now, "day"), "day", -1) === r.start;
+            return [current ? "Today" : yesterday ? "Yesterday" : fmtDate(r.start, { weekday: "short" }),
+                    current || yesterday ? fmtFull(r.start) : String(new Date(r.start * 1000).getFullYear())];
         }
-        labels.push(timeLabel(bStart, labelMode));
-        data.push(weight ? sum / weight : null);
+        case "week": return [current ? "This week" : spanText(r.start, r.end), current ? spanText(r.start, r.end) : "Monday to Sunday"];
+        case "month": return [new Date(r.start * 1000).toLocaleDateString([], { month: "long", year: "numeric" }), current ? "This month so far" : ""];
+        case "year": return [String(new Date(r.start * 1000).getFullYear()), spanText(r.start, r.end)];
+        default: return ["All recordings", bounds ? "Since " + fmtFull(bounds.min) : ""];
     }
-    return { labels, data };
 }
 
-// Largest interval we trust when integrating power. Bucketed rows carry the
-// server's bucket width; otherwise estimate the spacing from the series, or
-// fall back to 300 s for raw rows. Anything longer spans missing data and
-// must never fabricate energy.
-function _energyMaxGap(rows) {
-    if (rows.length && rows[0].bucket_width != null) {
-        return rows[0].bucket_width * 1.5;
-    }
-    if (rows.length > 1 && rows[0].samples != null) {
-        // Estimate bucket spacing robustly (median of consecutive gaps) and
-        // treat anything beyond 1.5x as a data gap rather than real flow.
-        const dts = [];
-        for (let i = 1; i < rows.length; i++) dts.push(rows[i].ts_unix - rows[i - 1].ts_unix);
-        dts.sort((a, b) => a - b);
-        const median = dts[Math.floor(dts.length / 2)];
-        return Math.max(1, median) * 1.5;
-    }
-    return 300;
+/* ---------------- Changing the window ---------------- */
+function changed() {
+    hoverX = null;
+    updateControls();
+    writeUrl();
+    load();
 }
 
-function sumEnergy(rows, col) {
-    if (rows.length < 2) return null;
-    const maxGap = _energyMaxGap(rows);
-    let kwh = 0;
-    for (let i = 1; i < rows.length; i++) {
-        const p1 = rows[i - 1][col], p2 = rows[i][col];
-        if (p1 == null || p2 == null) continue;
-        const dt = rows[i].ts_unix - rows[i - 1].ts_unix;
-        if (!(dt > 0) || dt > maxGap) continue;
-        kwh += ((p1 + p2) / 2) * dt / 3600 / 1000;
+function setPeriod(period) {
+    // Keep looking at the same moment when switching, e.g. Day -> Week.
+    const r = currentRange();
+    const wasCurrent = state.zoom ? isCurrent(r) : state.anchor == null;
+    if (state.period !== "all" || state.zoom) {
+        // From a longer period to a shorter one, start at its end-most data.
+        const last = Math.min(r.end, bounds ? bounds.max : nowS()) - 1;
+        state.anchor = wasCurrent ? null : Math.max(r.start, last);
     }
-    return kwh;
+    state.period = period;
+    state.zoom = null;
+    if (period === "all") state.anchor = null;
+    changed();
 }
 
-function maxOf(rows, col) {
-    let m = null;
-    for (const r of rows) {
-        const v = (col === "pv_power" && r.pv_power_max != null) ? r.pv_power_max : r[col];
-        if (v != null && (m === null || v > m)) m = v;
-    }
-    return m;
+function goToDate(ts) {
+    state.anchor = HistoryTime.floor(ts, state.period) >= HistoryTime.floor(nowS(), state.period) ? null : ts;
+    state.zoom = null;
+    changed();
 }
 
-function avgOf(rows, col) {
-    // Weighted average when rows are aggregated buckets (r.samples = raw count).
-    let sum = 0, weight = 0;
-    for (const r of rows) {
-        if (r[col] == null) continue;
-        const w = (r.samples != null) ? r.samples : 1;
-        sum += r[col] * w;
-        weight += w;
-    }
-    return weight ? sum / weight : null;
+function goToNow() {
+    state.anchor = null;
+    state.zoom = null;
+    changed();
 }
 
-function gridMinutes(rows) {
-    // Bucketed rows carry the grid-connected seconds for the bucket directly.
-    if (rows.length && rows[0].grid_seconds != null) {
-        let secs = 0;
-        for (const r of rows) secs += (r.grid_seconds || 0);
-        return Math.round(secs / 60);
-    }
-    if (rows.length < 2) return null;
-    const maxGap = _energyMaxGap(rows);
-    let secs = 0;
-    for (let i = 1; i < rows.length; i++) {
-        const dt = rows[i].ts_unix - rows[i - 1].ts_unix;
-        const v1 = rows[i - 1].grid_voltage, v2 = rows[i].grid_voltage;
-        if (dt > 0 && dt <= maxGap && v1 != null && v1 >= 50 && v2 != null && v2 >= 50)
-            secs += dt;
-    }
-    return Math.round(secs / 60);
+function limits() {
+    return { min: bounds ? bounds.min : -Infinity, max: nowS() };
 }
 
-function setText(id, text) {
-    const el = document.getElementById(id);
+function step(dir) {
+    if (!canStep(dir)) return;
+    if (state.zoom) {
+        const span = state.zoom.end - state.zoom.start;
+        setZoom(state.zoom.start + dir * span, state.zoom.end + dir * span);
+        return;
+    }
+    // Stepping back from the rolling "last hour" goes to the previous full hour.
+    const from = HistoryTime.floor(state.anchor == null ? nowS() : state.anchor, state.period);
+    goToDate(HistoryTime.add(from, state.period, dir));
+}
+
+function canStep(dir) {
+    if (state.period === "all" && !state.zoom) return false;
+    const r = currentRange(), lim = limits();
+    if (dir < 0) return r.start > lim.min + 1;
+    return state.zoom ? r.end < lim.max - 1 : state.anchor != null;
+}
+
+function setZoom(start, end) {
+    const lim = limits(), base = baseRange();
+    let span = Math.max(MIN_ZOOM_S, end - start);
+    let s = (start + end) / 2 - span / 2, e = s + span;
+    if (e > lim.max) { e = lim.max; s = e - span; }
+    if (s < lim.min) { s = lim.min; e = Math.min(lim.max, s + span); }
+    // Zoomed out to the whole period (or beyond): simply show the period.
+    state.zoom = s <= base.start + 1 && e >= Math.min(base.end, lim.max) - 1 ? null : { start: s, end: e };
+    changed();
+}
+
+function zoomBy(factor, centre) {
+    const r = currentRange();
+    const end = Math.min(r.end, nowS());          // ignore the empty future
+    const span = end - r.start;
+    if (factor > 1 && !state.zoom) {              // zoom out = next longer period
+        const i = HistoryTime.PERIODS.indexOf(state.period);
+        if (i >= 0) setPeriod(HistoryTime.PERIODS[i + 1] || "all");
+        return;
+    }
+    const c = centre == null ? (r.start + end) / 2 : centre;
+    const next = span * factor;
+    const left = (c - r.start) / span;            // keep the point under the cursor still
+    setZoom(c - next * left, c + next * (1 - left));
+}
+
+/* ---------------- Loading ---------------- */
+async function load(quiet) {
+    const token = ++loadToken;
+    const r = currentRange();
+    const from = bounds ? Math.max(r.start, bounds.min) : r.start;
+    const to = Math.min(r.end, nowS());
+    const span = to - from;
+    lastLoadAt = Date.now();
+    const card = $("history-chart-card");
+    const timer = quiet ? null : setTimeout(() => card.classList.add("is-loading"), 150);
+    try {
+        let data = [];
+        if (span > 0) {
+            if (span <= 900) data = await fetchReadings(from, to, 1000);
+            // Old raw rows may have been trimmed; the per-minute history stays.
+            if (!data.length) data = await fetchHistoryBuckets(from, to, span > 2 * HistoryTime.DAY ? 960 : 480);
+        }
+        if (token !== loadToken) return;              // a newer request took over
+        for (const row of data) {
+            row.load_power = row.house_load == null && row.backup_load == null
+                ? null : (row.house_load || 0) + (row.backup_load || 0);
+        }
+        rows = data;
+        shown = r;
+        setMessage(rows.length ? null : "empty");
+        status(rows.length ? (isCurrent(r) ? "Updated " + fmtTime(nowS()) : "") : "");
+        render();
+    } catch (err) {
+        if (token !== loadToken) return;
+        console.error("history load failed", err);
+        status("Could not load");
+        if (quiet && rows.length) return;             // keep the chart on screen
+        rows = [];
+        shown = r;
+        setMessage("error");
+        render();
+    } finally {
+        clearTimeout(timer);
+        if (token === loadToken) card.classList.remove("is-loading");
+    }
+}
+
+function status(text) {
+    const el = $("history-status");
     if (el) el.textContent = text;
 }
 
-// Clear all charts and statistics (used when a range has no data, so stale
-// values cannot be mistaken for the selected window).
-function clearCharts() {
-    for (const def of CHART_DEFS) {
-        const chart = charts[def.id];
-        if (!chart) continue;
-        chart.data.labels = [];
-        chart.data.datasets = [];
-        chart.update();
-    }
-    for (const def of STAT_DEFS) setText(def.id, NORMAL_DASH);
-    const ov = charts["chart-overview"];
-    if (ov) {
-        ov.data.labels = [];
-        ov.data.datasets.forEach((d) => { d.data = []; });
-        ov.update();
-    }
+function setMessage(kind) {
+    const box = $("history-message");
+    box.hidden = !kind;
+    if (!kind) return;
+    $("history-message-text").textContent = kind === "empty"
+        ? "Nothing was recorded in this period." : "Could not load the history.";
+    const btn = $("history-message-btn");
+    btn.textContent = kind === "empty" ? "Go to latest" : "Try again";
+    btn.onclick = kind === "empty" ? goToNow : () => load();
 }
 
-function renderCharts(rows, labelMode, points) {
-    // Summary stats
-    for (const def of STAT_DEFS) {
-        setText(def.id, def.fn(rows));
-    }
-
-    // Charts
-    for (const def of CHART_DEFS) {
-        const chart = charts[def.id];
-        if (!chart) continue;
-        const agg = aggregate(rows, labelMode, points, def.col);
-        chart.data.labels = agg.labels;
-        chart.data.datasets = [{ data: agg.data }];
-        if (def.type === "line") {
-            const col = COLORS[def.color] || def.color;
-            chart.data.datasets[0].borderColor = col;
-            chart.data.datasets[0].backgroundColor = col + "22";
-        }
-        chart.update(windowDragActive ? "none" : undefined);
-    }
-
-    const ov = charts["chart-overview"];
-    if (ov) {
-        const aPv = aggregate(rows, labelMode, points, "pv_power");
-        const aLoad = aggregate(rows, labelMode, points, "load_power");
-        const aBatt = aggregate(rows, labelMode, points, "battery_power");
-        const aSoc = aggregate(rows, labelMode, points, "battery_soc");
-        ov.data.labels = aPv.labels;
-        ov.data.datasets[0].data = aPv.data;
-        ov.data.datasets[1].data = aLoad.data;
-        ov.data.datasets[2].data = aBatt.data;
-        ov.data.datasets[3].data = aSoc.data;
-        ov.update(windowDragActive ? "none" : undefined);
-    }
-}
-
-let loadToken = 0;
-let loadInFlight = false;
-let loadQueued = false;
-let previewTimer = null;
-// Last range that was fetched, so a drag release right after a preview does
-// not fetch the identical slice twice.
-let lastLoad = { key: null, at: 0 };
-
-// Reload shortly after the last change (dragging, editing the time field) so
-// the charts follow the window without firing a request per pixel.
-function schedulePreviewLoad(delay) {
-    if (previewTimer) clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => {
-        previewTimer = null;
-        loadHistory();
-    }, delay == null ? 220 : delay);
-}
-
-async function loadHistory() {
-    // Single-flight: coalesce bursts of window edits into one follow-up load
-    // instead of stacking overlapping history queries.
-    if (loadInFlight) { loadQueued = true; return; }
-    loadInFlight = true;
-    try {
-        await loadHistoryNow();
-    } finally {
-        loadInFlight = false;
-        if (loadQueued) {
-            loadQueued = false;
-            schedulePreviewLoad(60);
-        }
-    }
-}
-
-// How to query a window: raw samples for short spans (full resolution),
-// server-side buckets for everything longer.
-function planForRange(rng, view) {
-    const span = rangeSpan(rng);
-    if (span == null) return { raw: !!view.raw, limit: 10000, buckets: view.buckets };
-    if (span <= 15 * 60) {
-        const limit = Math.max(2000, Math.min(20000, Math.round(span / 1.5)));
-        return { raw: true, limit: limit, buckets: view.buckets };
-    }
-    return { raw: false, limit: 10000, buckets: span >= 90 * 86400 ? 900 : 480 };
-}
-
-async function loadHistoryNow() {
-    const token = ++loadToken;
-    const viewKey = currentView;          // capture the view this load is for
-    const view = VIEWS[viewKey];
-    const statusEl = document.getElementById("history-status");
-    const rng = viewRange(viewKey);
-    const span = rangeSpan(rng);
-    const plan = planForRange(rng, view);
-    const points = view.points;
-    const loadKey = [rng.start, rng.end, viewKey, plan.raw, plan.limit, plan.buckets].join("|");
-    if (loadKey === lastLoad.key && Date.now() - lastLoad.at < 1500) return;
-    statusEl.textContent = "Loading...";
-    if (!windowDragActive) updateTimeNav(rng);
-    const onProgress = plan.raw ? null : (done, total) => {
-        if (token === loadToken) statusEl.textContent = "Loading " + done + "/" + total + "...";
+/* ---------------- Chart ---------------- */
+function themeColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (name) => cs.getPropertyValue(name).trim();
+    return {
+        solar: v("--solar"), load: v("--load"), battery: v("--battery"),
+        grid: v("--grid"), teal: v("--teal"), text: v("--text-tertiary"),
+        line: v("--hairline"), strong: v("--text-secondary"), tint: v("--tint"),
     };
-    try {
-        const rows = plan.raw
-            ? await fetchReadings(rng.start, rng.end, plan.limit)
-            : await fetchHistoryBuckets(rng.start, rng.end, plan.buckets, onProgress);
-        lastLoad = { key: loadKey, at: Date.now() };
-        if (token !== loadToken) return;  // superseded by a newer request
-        for (const r of rows) {
-            r.load_power = (r.house_load == null && r.backup_load == null)
-                ? null : (r.house_load || 0) + (r.backup_load || 0);
+}
+let COLORS = themeColors();
+
+const isHidden = (s) => {
+    const key = state.metric + ":" + s.label;
+    return key in state.hidden ? state.hidden[key] : !!s.off;
+};
+
+function tickLabel(ts, unit) {
+    const d = new Date(ts * 1000);
+    if (unit === "month") {
+        return d.toLocaleDateString([], d.getMonth() === 0 ? { year: "numeric" } : { month: "short" });
+    }
+    if (unit === "day" || (d.getHours() === 0 && d.getMinutes() === 0)) return fmtDate(ts, { year: undefined });
+    return d.toLocaleTimeString([], d.getMinutes() ? { hour: "numeric", minute: "2-digit" } : { hour: "numeric" });
+}
+
+// Points for one line; a null point breaks the line where data is missing.
+function points(col) {
+    const gap = Math.max(HistoryEnergy.maxGap(rows) * 2, 60);
+    const out = [];
+    let prev = null;
+    for (const r of rows) {
+        if (prev != null && r.ts_unix - prev > gap) out.push({ x: (prev + r.ts_unix) / 2, y: null });
+        out.push({ x: r.ts_unix, y: r[col] == null ? null : r[col] });
+        prev = r.ts_unix;
+    }
+    return out;
+}
+
+// Crosshair, and the shaded area while dragging a zoom.
+const overlayPlugin = {
+    id: "historyOverlay",
+    afterDatasetsDraw(c) {
+        const { ctx, chartArea: a } = c;
+        ctx.save();
+        if (selection) {
+            const x0 = Math.max(a.left, Math.min(selection.from, selection.to));
+            const x1 = Math.min(a.right, Math.max(selection.from, selection.to));
+            ctx.globalAlpha = 0.18;
+            ctx.fillStyle = COLORS.tint;
+            ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
+        } else if (hoverX != null && !METRICS[state.metric].bars) {
+            const x = c.scales.x.getPixelForValue(hoverX);
+            ctx.strokeStyle = COLORS.strong;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(x, a.top); ctx.lineTo(x, a.bottom); ctx.stroke();
+            ctx.setLineDash([]);
+            const row = rowAt(hoverX);
+            c.data.datasets.forEach((ds, i) => {
+                const v = row && row[ds.col];
+                if (v == null || !c.isDatasetVisible(i)) return;
+                ctx.fillStyle = ds.borderColor;
+                ctx.beginPath();
+                ctx.arc(x, c.scales[ds.yAxisID].getPixelForValue(v), 4, 0, Math.PI * 2);
+                ctx.fill();
+            });
         }
-        lastRows = rows;
-        if (!rows || rows.length === 0) {
-            clearCharts();
-            statusEl.textContent = "No recorded data in this range yet.";
-            return;
+        ctx.restore();
+    },
+};
+
+function render() {
+    const metric = METRICS[state.metric];
+    const canvas = $("history-chart");
+    const r = shown || currentRange();
+    const units = [...new Set(metric.series.filter((s) => !isHidden(s)).map((s) => s.unit))];
+    const axis = (s) => units.indexOf(s.unit) === 1 ? "y2" : "y";
+    const narrow = canvas.parentElement.clientWidth < 560;
+
+    let datasets, x;
+    if (metric.bars) {
+        const unit = HistoryEnergy.binUnit(r.end - r.start);
+        bins = Object.assign({ unit }, HistoryEnergy.bins(rows, r.start, r.end, unit, metric.series));
+        datasets = metric.series.map((s, i) => ({
+            col: s.col, data: bins.values[i], hidden: isHidden(s), yAxisID: "y",
+            backgroundColor: COLORS[s.color], borderColor: COLORS[s.color],
+            borderRadius: 4, maxBarThickness: 40, categoryPercentage: 0.75,
+        }));
+        x = {
+            type: "category", grid: { display: false }, border: { color: COLORS.line },
+            ticks: { color: COLORS.text, maxRotation: 0, autoSkip: true, autoSkipPadding: 14,
+                     callback: (i) => tickLabel(bins.starts[i], unit === "10min" || unit === "hour" ? "time" : unit) },
+        };
+    } else {
+        bins = null;
+        datasets = metric.series.map((s) => ({
+            col: s.col, data: points(s.col), hidden: isHidden(s), yAxisID: axis(s),
+            borderColor: COLORS[s.color], backgroundColor: COLORS[s.color] + "2b",
+            fill: s.fill ? "origin" : false, borderDash: s.dash ? [6, 4] : [],
+            borderWidth: 2, pointRadius: rows.length === 1 ? 3 : 0, pointHoverRadius: 0, tension: 0.2, spanGaps: false,
+        }));
+        const t = HistoryTime.ticks(r.start, r.end, narrow ? 5 : 9);
+        x = {
+            type: "linear", min: r.start, max: r.end,
+            grid: { color: COLORS.line }, border: { color: COLORS.line },
+            afterBuildTicks: (a) => { a.ticks = t.values.map((value) => ({ value })); },
+            ticks: { color: COLORS.text, maxRotation: 0, autoSkip: true, autoSkipPadding: 8,
+                     callback: (v) => tickLabel(v, t.unit) },
+        };
+    }
+
+    const yAxis = (unit, second) => ({
+        display: !!unit, position: second ? "right" : "left",
+        min: metric.min, max: metric.max,
+        beginAtZero: ["W", "kWh", "A"].includes(unit),
+        title: { display: !!unit, text: unit || "", color: COLORS.text },
+        grid: { color: COLORS.line, drawOnChartArea: !second }, border: { display: false },
+        ticks: { color: COLORS.text, maxTicksLimit: 8 },
+    });
+    const config = {
+        type: metric.bars ? "bar" : "line",
+        data: { labels: metric.bars ? bins.starts : undefined, datasets },
+        options: {
+            responsive: true, maintainAspectRatio: false, animation: false,
+            normalized: true, events: [], parsing: metric.bars ? undefined : false,
+            plugins: { legend: { display: false }, tooltip: { enabled: false } },
+            scales: { x, y: yAxis(units[0]), ...(units[1] ? { y2: yAxis(units[1], true) } : {}) },
+        },
+        plugins: [overlayPlugin],
+    };
+    if (chart) chart.destroy();
+    chart = new Chart(canvas, config);
+    canvas.setAttribute("aria-label", document.querySelector(".metric-btn.active").textContent.trim() + ", " + describe()[0]);
+
+    const opens = bins && { day: "day", month: "month" }[bins.unit];
+    $("history-hint-mouse").textContent = opens
+        ? "Click a bar to open that " + opens + ". Drag across the chart to zoom in."
+        : "Drag across the chart to zoom in.";
+
+    renderLegend();
+    renderReadout();
+    renderSummary();
+    renderDetails();
+}
+
+/* ---------------- Legend + values under the cursor ---------------- */
+function renderLegend() {
+    const el = $("history-legend");
+    el.textContent = "";
+    METRICS[state.metric].series.forEach((s) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "legend-chip";
+        btn.setAttribute("aria-pressed", String(!isHidden(s)));
+        btn.title = isHidden(s) ? "Show " + s.label : "Hide " + s.label;
+        const dot = document.createElement("span");
+        dot.className = "legend-swatch" + (s.dash ? " dashed" : "");
+        dot.style.color = COLORS[s.color];
+        const name = document.createElement("span");
+        name.textContent = s.label;
+        const value = document.createElement("strong");
+        btn.append(dot, name, value);
+        btn.addEventListener("click", () => {
+            const series = METRICS[state.metric].series;
+            const visible = series.filter((x) => !isHidden(x));
+            if (visible.length === 1 && visible[0] === s) return;   // never an empty chart
+            state.hidden[state.metric + ":" + s.label] = !isHidden(s);
+            try { localStorage.setItem("history:hidden", JSON.stringify(state.hidden)); } catch (e) { /* optional */ }
+            const index = series.indexOf(s);
+            render();
+            $("history-legend").children[index].focus();
+        });
+        el.appendChild(btn);
+    });
+}
+
+// The recorded row nearest to a time, or null inside a gap.
+function rowAt(ts) {
+    if (!rows.length) return null;
+    let lo = 0, hi = rows.length - 1;
+    while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid].ts_unix <= ts) lo = mid; else hi = mid;
+    }
+    const row = Math.abs(rows[lo].ts_unix - ts) <= Math.abs(rows[hi].ts_unix - ts) ? rows[lo] : rows[hi];
+    return Math.abs(row.ts_unix - ts) <= Math.max(60, HistoryEnergy.maxGap(rows) * 2) ? row : null;
+}
+
+function binText(i) {
+    const a = bins.starts[i], b = HistoryTime.add(a, bins.unit, 1);
+    if (bins.unit === "month") return new Date(a * 1000).toLocaleDateString([], { month: "long", year: "numeric" });
+    if (bins.unit === "day") return fmtDate(a, { weekday: "short" });
+    return fmtDate(a, { weekday: "short" }) + ", " + spanText(a, b);
+}
+
+function renderReadout() {
+    const metric = METRICS[state.metric];
+    const chips = $("history-legend").children;
+    let caption, value;
+    if (metric.bars) {
+        caption = hoverX == null ? "Total for this period" : binText(hoverX);
+        value = (s, i) => hoverX == null ? HistoryEnergy.total(rows, s.col, s.sign) : bins.values[i][hoverX];
+    } else if (hoverX == null) {
+        caption = "Average for this period";
+        value = (s) => stats(s.col).avg;
+    } else {
+        const row = rowAt(hoverX), ts = row ? row.ts_unix : hoverX;
+        const day = shown.end - shown.start > HistoryTime.DAY * 1.1 ? fmtDate(ts, { weekday: "short" }) + ", " : "";
+        caption = day + fmtTime(ts) + (row ? "" : " \u00b7 not recorded");
+        value = (s) => row ? row[s.col] : null;
+    }
+    $("history-readout").textContent = rows.length ? caption : "";
+    metric.series.forEach((s, i) => {
+        const v = value(s, i);
+        let text = fmtValue(v, s.unit);
+        if (s.battery && v != null && Math.round(v) !== 0) {
+            text = fmtValue(Math.abs(v), s.unit) + (v < 0 ? " charging" : " supplying");
         }
-        // Label density follows the data actually plotted (a requested window
-        // can reach past the first sample, e.g. Months on a short archive).
-        const dataSpan = rows.length > 1
-            ? rows[rows.length - 1].ts_unix - rows[0].ts_unix : span;
-        const labelMode = (viewKey === "all" && !customWindow)
-            ? "all" : labelModeForSpan(dataSpan, "days");
-        renderCharts(rows, labelMode, points);
-        statusEl.textContent = rows.length + (plan.raw ? " samples" : " buckets");
-    } catch (err) {
-        if (token !== loadToken) return;
-        clearCharts();
-        if (err && err.rpcUnavailable) {
-            statusEl.textContent =
-                "Full history needs supabase/schema.sql (history_buckets)";
-        } else {
-            statusEl.textContent = "Error loading history";
+        chips[i].querySelector("strong").textContent = text;
+    });
+}
+
+/* ---------------- Summary + details ---------------- */
+function stats(col) {
+    let sum = 0, weight = 0, min = null, max = null;
+    for (const r of rows) {
+        const v = r[col];
+        if (v == null) continue;
+        const w = r.samples != null ? r.samples : 1;
+        sum += v * w; weight += w;
+        const high = col === "pv_power" && r.pv_power_max != null ? r.pv_power_max : v;
+        if (min == null || v < min) min = v;
+        if (max == null || high > max) max = high;
+    }
+    return { avg: weight ? sum / weight : null, min, max };
+}
+
+function gridSeconds() {
+    if (!rows.length) return null;
+    if (rows[0].grid_seconds != null) return rows.reduce((a, r) => a + (r.grid_seconds || 0), 0);
+    const limit = HistoryEnergy.maxGap(rows);
+    let total = 0;
+    for (let i = 1; i < rows.length; i++) {
+        const dt = rows[i].ts_unix - rows[i - 1].ts_unix;
+        if (dt > 0 && dt <= limit && rows[i - 1].grid_voltage >= 50 && rows[i].grid_voltage >= 50) total += dt;
+    }
+    return total;
+}
+
+function renderSummary() {
+    const kwh = (col, sign) => fmtValue(HistoryEnergy.total(rows, col, sign), "kWh");
+    const soc = stats("battery_soc");
+    $("sum-solar").textContent = kwh("pv_power");
+    $("sum-used").textContent = kwh("load_power");
+    // Charging and discharging inside one averaged point cancel out, so these
+    // two read somewhat low once points are more than a few minutes wide.
+    const about = rows.length > 1 && HistoryEnergy.maxGap(rows) > 900 ? "~" : "";
+    $("sum-charged").textContent = about + kwh("battery_power", -1);
+    $("sum-discharged").textContent = about + kwh("battery_power", 1);
+    $("sum-soc").textContent = soc.min == null ? NORMAL_DASH
+        : fmtNumber(soc.min, "%") + " \u2013 " + fmtNumber(soc.max, "%") + " %";
+    $("sum-grid").textContent = fmtDuration(gridSeconds());
+}
+
+function renderDetails() {
+    const body = $("history-details-body");
+    body.textContent = "";
+    for (const [label, col, unit] of DETAIL_ROWS) {
+        const s = stats(col);
+        const tr = document.createElement("tr");
+        const th = document.createElement("th");
+        th.scope = "row";
+        th.textContent = label;
+        tr.appendChild(th);
+        for (const v of [s.min, s.avg, s.max]) {
+            const td = document.createElement("td");
+            td.textContent = fmtValue(v, unit);
+            tr.appendChild(td);
         }
-        console.error(err);
+        body.appendChild(tr);
     }
 }
 
-// ---- URL state (bookmark / share) ----
-function writeState() {
-    try {
-        const p = new URLSearchParams();
-        p.set("view", currentView);
-        if (customWindow) {
-            p.set("s", String(Math.round(customWindow.start)));
-            p.set("e", String(Math.round(customWindow.end)));
-        } else if (anchorUnix != null) {
-            p.set("t", String(Math.round(anchorUnix)));
-        }
-        history.replaceState(null, "", location.pathname + "?" + p.toString());
-    } catch (e) { /* ignore */ }
+/* ---------------- Controls ---------------- */
+function dateInputValue(ts) {
+    const d = new Date(ts * 1000), p = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
 }
 
-function readStateFromURL() {
-    try {
-        const p = new URLSearchParams(location.search);
-        const view = p.get("view");
-        if (view && VIEWS[view]) currentView = view;
-        anchorUnix = null;
-        customWindow = null;
-        const t = Number(p.get("t"));
-        anchorUnix = (p.get("t") && !isNaN(t) && t < Date.now() / 1000) ? t : null;
-        const s = Number(p.get("s")), e = Number(p.get("e"));
-        if (p.get("s") && p.get("e") && isFinite(s) && isFinite(e) && e > s) {
-            customWindow = { start: s, end: e };
-            anchorUnix = e < Date.now() / 1000 - LIVE_EDGE_SECONDS ? e : null;
-        }
-    } catch (e) { /* ignore */ }
-}
-
-// Which preset button matches this span (null = free-form window).
-function matchPreset(span) {
-    if (span == null) return "all";
-    let best = null, bestDiff = Infinity;
-    for (const key of Object.keys(VIEWS)) {
-        const w = VIEWS[key].window;
-        if (w == null) continue;
-        const diff = Math.abs(w - span) / w;
-        if (diff < bestDiff) { bestDiff = diff; best = key; }
-    }
-    return bestDiff <= 0.02 ? best : null;
-}
-
-function syncViewButtons() {
-    const active = customWindow ? matchPreset(rangeSpan(customWindow)) : currentView;
-    document.querySelectorAll(".range-btn").forEach((b) => {
-        const on = b.dataset.range === active;
+function updateControls() {
+    const [title, sub] = describe();
+    $("history-title").textContent = title;
+    $("history-subtitle").textContent = sub || "\u00a0";
+    $("history-prev").disabled = !canStep(-1);
+    $("history-next").disabled = !canStep(1);
+    $("history-now").disabled = state.anchor == null && !state.zoom;
+    $("history-reset").hidden = !state.zoom;
+    $("history-zoom-out").disabled = state.period === "all" && !state.zoom;
+    const r = currentRange();
+    $("history-zoom-in").disabled = Math.min(r.end, nowS()) - r.start <= MIN_ZOOM_S + 1;
+    document.querySelectorAll(".period-btn").forEach((b) => {
+        const on = b.dataset.period === state.period;
         b.classList.toggle("active", on);
-        b.setAttribute("aria-pressed", on ? "true" : "false");
+        b.setAttribute("aria-pressed", String(on));
     });
+    document.querySelectorAll(".metric-btn").forEach((b) => {
+        const on = b.dataset.metric === state.metric;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-pressed", String(on));
+        // Phones scroll the tabs sideways: keep the chosen one in view.
+        if (on) b.parentElement.scrollLeft = b.offsetLeft - b.parentElement.offsetLeft - 60;
+    });
+    const input = $("history-date");
+    input.value = dateInputValue(Math.min(r.start, nowS()));
+    input.max = dateInputValue(nowS());
+    if (bounds) input.min = dateInputValue(bounds.min);
 }
 
-function setupShare() {
-    const bar = document.querySelector(".time-nav");
-    if (!bar || document.getElementById("share-btn")) return;
-    const btn = document.createElement("button");
-    btn.id = "share-btn";
-    btn.className = "nav-btn latest";
-    btn.type = "button";
-    btn.textContent = "Share";
-    btn.title = "Copy a link to this view";
-    btn.addEventListener("click", async () => {
-        const url = location.href;
-        try {
-            if (navigator.share) { await navigator.share({ title: document.title, url }); return; }
-        } catch (e) { /* cancelled or unsupported */ }
-        try {
-            await navigator.clipboard.writeText(url);
-            btn.textContent = "Copied!";
-            setTimeout(() => { btn.textContent = "Share"; }, 1500);
-        } catch (e) {
-            window.prompt("Copy this link:", url);
-        }
-    });
-    bar.appendChild(btn);
-}
+function setupControls() {
+    document.querySelectorAll(".period-btn").forEach((b) =>
+        b.addEventListener("click", () => setPeriod(b.dataset.period)));
+    document.querySelectorAll(".metric-btn").forEach((b) =>
+        b.addEventListener("click", () => {
+            state.metric = b.dataset.metric;
+            hoverX = null;
+            updateControls();
+            writeUrl();
+            render();
+        }));
+    $("history-prev").addEventListener("click", () => step(-1));
+    $("history-next").addEventListener("click", () => step(1));
+    $("history-now").addEventListener("click", goToNow);
+    $("history-reset").addEventListener("click", () => { state.zoom = null; changed(); });
+    $("history-zoom-in").addEventListener("click", () => zoomBy(0.5));
+    $("history-zoom-out").addEventListener("click", () => zoomBy(2));
 
-function setupExport() {
-    const bar = document.querySelector(".time-nav");
-    if (!bar || document.getElementById("export-btn")) return;
-    const btn = document.createElement("button");
-    btn.id = "export-btn";
-    btn.className = "nav-btn latest";
-    btn.type = "button";
-    btn.textContent = "CSV";
-    btn.title = "Download the current range as CSV";
-    btn.addEventListener("click", exportCSV);
-    bar.appendChild(btn);
+    const input = $("history-date");
+    input.addEventListener("change", () => {
+        const [y, m, d] = input.value.split("-").map(Number);
+        if (!y || !m || !d) return;
+        const ts = new Date(y, m - 1, d, 12).getTime() / 1000;
+        if (ts > nowS() + HistoryTime.DAY || (bounds && ts < bounds.min - HistoryTime.DAY)) return;
+        // "All" has no date to go to, so picking one means that day.
+        if (state.period === "all") state.period = "day";
+        goToDate(ts);
+    });
+    input.addEventListener("click", () => {
+        try { input.showPicker(); } catch (e) { /* the browser opens it itself */ }
+    });
+
+    $("history-share").addEventListener("click", async (e) => {
+        const btn = e.currentTarget, old = btn.textContent;
+        try {
+            await navigator.clipboard.writeText(location.href);
+            btn.textContent = "Link copied";
+            setTimeout(() => { btn.textContent = old; }, 1500);
+        } catch (err) { window.prompt("Copy this link:", location.href); }
+    });
+    $("history-csv").addEventListener("click", exportCSV);
+
+    document.addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, textarea")) return;
+        const act = { ArrowLeft: () => step(-1), ArrowRight: () => step(1),
+                      "+": () => zoomBy(0.5), "=": () => zoomBy(0.5), "-": () => zoomBy(2),
+                      Escape: () => { if (state.zoom) { state.zoom = null; changed(); } } }[e.key];
+        if (act) { e.preventDefault(); act(); }
+    });
 }
 
 function exportCSV() {
-    if (!lastRows || lastRows.length === 0) return;
-    const cols = ["pv1_voltage", "pv1_current", "pv2_voltage", "pv2_current",
-                  "pv_power", "grid_voltage", "grid_frequency",
-                  "battery_voltage", "battery_current", "battery_power",
-                  "battery_soc", "battery_soh", "house_load", "backup_load"];
-    const lines = ["ts_unix,ts_iso," + cols.join(",") + ",load_power,samples"];
-    for (const r of lastRows) {
-        const iso = r.ts_iso || r.ts ||
-            new Date((r.ts_unix || 0) * 1000).toISOString().replace("T", " ").slice(0, 19);
-        const load = (r.house_load == null && r.backup_load == null) ? ""
-            : ((r.house_load || 0) + (r.backup_load || 0));
-        const vals = cols.map((c) => (r[c] == null ? "" : r[c]));
-        lines.push([r.ts_unix, '"' + iso + '"', ...vals, load,
-                    r.samples == null ? "" : r.samples].join(","));
+    if (!rows.length) return;
+    const cols = ["pv1_voltage", "pv1_current", "pv2_voltage", "pv2_current", "pv_power",
+                  "grid_voltage", "grid_frequency", "battery_voltage", "battery_current",
+                  "battery_power", "battery_soc", "battery_soh", "house_load", "backup_load",
+                  "load_power", "samples"];
+    const lines = ["ts_unix,time," + cols.join(",")];
+    for (const r of rows) {
+        const d = new Date(r.ts_unix * 1000), p = (n) => String(n).padStart(2, "0");
+        const time = dateInputValue(r.ts_unix) + " " + [d.getHours(), d.getMinutes(), d.getSeconds()].map(p).join(":");
+        lines.push([r.ts_unix, time, ...cols.map((c) => r[c] == null ? "" : r[c])].join(","));
     }
-    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "solis-history-" + currentView + "-" +
-        new Date().toISOString().slice(0, 10) + ".csv";
+    a.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" }));
+    a.download = "solis-" + state.period + "-" + dateInputValue(shown.start) + ".csv";
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function setupViewButtons() {
-    document.querySelectorAll(".range-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-            currentView = btn.dataset.range;
-            customWindow = null;             // preset buttons define the window
-            anchorUnix = null;               // ...and always start live
-            syncViewButtons();
-            writeState();
-            updateTimeNav();
-            loadHistory();
-        });
-    });
-    syncViewButtons();
-}
+/* ---------------- Mouse and touch on the chart ----------------
+   Mouse: hover reads values, drag selects an area to zoom, double-click resets.
+   Touch: slide reads values, pinch zooms; vertical swipes still scroll.
+   Energy bars: click one to open that day or month.
+---------------------------------------------------------------- */
+function setupChartInput() {
+    const area = $("history-chart-area");
+    const pointers = new Map();
+    let down = null, pinch = null, touchTimer = null;
 
-// ---- Time navigation (explore the past at any resolution) ----
-function pad2(n) { return String(n).padStart(2, "0"); }
-
-function toLocalInput(ts) {
-    const d = new Date(ts * 1000);
-    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate())
-        + "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
-}
-
-// Full recorded range, or null until it has loaded.
-function timelineBounds() {
-    if (historyBounds && historyBounds.min != null && historyBounds.max != null &&
-        historyBounds.max > historyBounds.min) {
-        return historyBounds;
-    }
-    return null;
-}
-
-// Clamp a window to the recording, keep it at least a minute long, and make it
-// the visible range. With commit:false it is only previewed (used mid-drag).
-function applyWindow(start, end, opts) {
-    const b = timelineBounds();
-    const maxT = b ? b.max : Date.now() / 1000;
-    const floor = b ? b.min : -Infinity;
-    let s = start, e = end;
-    if (!(e > s)) e = s + TIMELINE_MIN_SPAN;
-    if (e - s < TIMELINE_MIN_SPAN) e = s + TIMELINE_MIN_SPAN;
-
-    const span = e - s;
-    if (b && span >= b.max - b.min) {
-        s = b.min; e = b.max;                // the whole recording
-    } else {
-        if (s < floor) { s = floor; e = s + span; }
-        if (e > maxT) { e = maxT; s = Math.max(floor, e - span); }
-    }
-
-    customWindow = { start: s, end: e };
-    anchorUnix = (e >= maxT - LIVE_EDGE_SECONDS) ? null : e;
-    if (opts && opts.commit === false) return;
-    syncViewButtons();
-    writeState();
-    updateTimeNav();
-    loadHistory();
-}
-
-function shiftWindow(dir) {
-    const r = viewRange(currentView);
-    const span = rangeSpan(r);
-    if (span == null) return;                // "All" has no fixed window
-    applyWindow(r.start + dir * span, r.end + dir * span);
-}
-
-// Move the window so it ends at `t`, keeping its current length.
-function setWindowEnd(t, defer) {
-    const span = rangeSpan(viewRange(currentView)) || VIEWS.minutes.window;
-    applyWindow(t - span, t, { commit: false });
-    updateTimeNav();
-    syncViewButtons();
-    writeState();
-    if (defer) schedulePreviewLoad(300);
-    else loadHistory();
-}
-
-// Parse the datetime-local field; ignore partial/out-of-range values while the
-// user is still typing so the charts never jump to year 0002.
-function parseInputTime(value) {
-    if (!value || value.length < 16) return null;
-    const t = Math.floor(new Date(value).getTime() / 1000);
-    if (isNaN(t)) return null;
-    const b = timelineBounds();
-    if (t > Date.now() / 1000 + 86400) return null;
-    if (b && t < b.min - 86400) return null;
-    return t;
-}
-
-function setupTimeNav() {
-    const prev = document.getElementById("nav-prev");
-    const next = document.getElementById("nav-next");
-    const nowBtn = document.getElementById("nav-now");
-    const input = document.getElementById("nav-time");
-    if (prev) prev.addEventListener("click", () => shiftWindow(-1));
-    if (next) next.addEventListener("click", () => shiftWindow(1));
-    if (nowBtn) nowBtn.addEventListener("click", () => {
-        if (customWindow) {                  // keep the dragged length, go live
-            const span = customWindow.end - customWindow.start;
-            const end = Date.now() / 1000;
-            customWindow = { start: end - span, end };
-        }
-        anchorUnix = null;
-        syncViewButtons();
-        writeState();
-        updateTimeNav();
-        loadHistory();
-    });
-    if (input) {
-        const commit = () => {
-            const t = parseInputTime(input.value);
-            if (t != null) setWindowEnd(t, false);
-        };
-        input.addEventListener("change", commit);
-        // Date/time pickers fire `input` for each segment change: follow the
-        // field live (debounced) instead of waiting for Enter/blur.
-        input.addEventListener("input", () => {
-            const t = parseInputTime(input.value);
-            if (t != null) setWindowEnd(t, true);
-        });
-    }
-    updateTimeNav();
-}
-
-function updateTimeNav(rng) {
-    const input = document.getElementById("nav-time");
-    const prev = document.getElementById("nav-prev");
-    const next = document.getElementById("nav-next");
-    const nowBtn = document.getElementById("nav-now");
-    const label = document.getElementById("nav-label");
-    const r = rng || viewRange(currentView);
-    const span = rangeSpan(r);
-    const live = isLiveRange(r);
-    const b = timelineBounds();
-
-    if (input && document.activeElement !== input) {
-        input.value = toLocalInput(live ? Date.now() / 1000 : r.end);
-    }
-    if (prev) prev.disabled = r.start == null || (b != null && r.start <= b.min + 1);
-    if (next) next.disabled = r.end == null || live;
-    if (nowBtn) {
-        nowBtn.classList.toggle("active", live);
-        nowBtn.setAttribute("aria-pressed", live ? "true" : "false");
-    }
-    if (label) {
-        if (span == null) {
-            label.textContent = "All recorded data";
-        } else {
-            const fmt = (ts) => new Date(ts * 1000).toLocaleString();
-            label.textContent = fmt(r.start) + "  →  " + fmt(r.end) + (live ? "  (live)" : "");
-        }
-    }
-    renderTimeline(r);
-}
-
-/* ---------------- Draggable timeline ----------------
-   A miniature ruler of the whole recording. Drag the highlighted window to
-   move it through time; drag either edge to zoom in or out. Clicking the
-   ruler jumps the window to that point.
--------------------------------------------------------- */
-function fmtTimelineTick(ts, span) {
-    const d = new Date(ts * 1000);
-    if (span <= 2 * 86400) {
-        return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
-    }
-    if (span <= 120 * 86400) {
-        return (d.getMonth() + 1) + "/" + d.getDate();
-    }
-    return d.toLocaleDateString(undefined, { month: "short", year: "2-digit" });
-}
-
-function fmtWindowShort(start, end) {
-    const d1 = new Date(start * 1000), d2 = new Date(end * 1000);
-    const date = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    const time = (d) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-    if (end - start > 36 * 3600) return date(d1) + " – " + date(d2);
-    if (d1.toDateString() === d2.toDateString()) {
-        return date(d1) + " " + time(d1) + " – " + time(d2);
-    }
-    return date(d1) + " " + time(d1) + " – " + date(d2) + " " + time(d2);
-}
-
-function renderTimelineScale(b) {
-    const el = document.getElementById("timeline-scale");
-    if (!el) return;
-    const span = b.max - b.min;
-    const n = window.matchMedia("(max-width: 640px)").matches ? 3 : 5;
-    el.textContent = "";
-    for (let i = 0; i < n; i++) {
-        const tick = document.createElement("span");
-        tick.textContent = fmtTimelineTick(b.min + span * (i / (n - 1)), span);
-        el.appendChild(tick);
-    }
-}
-
-function renderTimeline(rng) {
-    const track = document.getElementById("timeline-track");
-    const win = document.getElementById("timeline-window");
-    if (!track || !win) return;
-    const b = timelineBounds();
-    track.classList.toggle("is-disabled", !b);
-    if (!b) {
-        win.style.left = "0%";
-        win.style.width = "100%";
-        return;
-    }
-    renderTimelineScale(b);
-
-    const r = rng || viewRange(currentView);
-    const total = b.max - b.min;
-    // A live window can reach past the newest sample; clip it to the track.
-    let start = r.start == null ? b.min : Math.max(b.min, r.start);
-    let end = r.end == null ? b.max : Math.min(b.max, r.end);
-    if (!(end > start)) { start = b.min; end = b.max; }
-
-    const leftPct = ((start - b.min) / total) * 100;
-    const widthPct = Math.max(0.8, ((end - start) / total) * 100);
-    const left = Math.min(99.2, Math.max(0, leftPct));
-    win.style.left = left + "%";
-    win.style.width = Math.min(100 - left, widthPct) + "%";
-    win.classList.toggle("is-full", widthPct >= 99);
-
-    const label = document.getElementById("timeline-window-label");
-    if (label) {
-        const allView = !customWindow && VIEWS[currentView].window == null;
-        label.textContent = allView ? "All recorded data" : fmtWindowShort(start, end);
-    }
-    // A 15-minute window on a 42-day ruler is a sliver: thin the grips and drop
-    // the label so it stays clickable instead of becoming a blue blob.
-    win.classList.toggle("is-tiny", (widthPct / 100) * track.clientWidth < 44);
-    win.setAttribute("aria-valuemin", String(Math.round(b.min)));
-    win.setAttribute("aria-valuemax", String(Math.round(b.max)));
-    win.setAttribute("aria-valuenow", String(Math.round(start)));
-    win.setAttribute("aria-valuetext", fmtWindowShort(start, end));
-}
-
-let tlDrag = null;
-
-function timelinePointerDown(e) {
-    const track = document.getElementById("timeline-track");
-    const b = timelineBounds();
-    if (!track || !b || (e.button != null && e.button > 0)) return;
-    const r = viewRange(currentView);
-    let start = r.start == null ? b.min : Math.max(b.min, r.start);
-    let end = r.end == null ? b.max : Math.min(b.max, r.end);
-    const grip = e.target.closest ? e.target.closest(".timeline-grip") : null;
-    let mode = "pan";
-    let jumped = false;
-    if (grip) {
-        mode = grip.dataset.edge === "start" ? "resize-start" : "resize-end";
-    } else if (!e.target.closest(".timeline-window")) {
-        // Click on the ruler: centre the window on that instant.
-        const rect = track.getBoundingClientRect();
-        const t = b.min + ((e.clientX - rect.left) / Math.max(1, rect.width)) * (b.max - b.min);
-        const span = end - start;
-        start = t - span / 2;
-        end = t + span / 2;
-        if (start < b.min) { start = b.min; end = start + span; }
-        if (end > b.max) { end = b.max; start = end - span; }
-        applyWindow(start, end, { commit: false });
-        updateTimeNav();
-        jumped = true;
-    }
-    tlDrag = { mode: mode, x: e.clientX, start: start, end: end, moved: false, jumped: jumped };
-    try { track.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    track.classList.add("dragging");
-    beginWindowDrag();
-    e.preventDefault();
-}
-
-function timelinePointerMove(e) {
-    if (!tlDrag) return;
-    const track = document.getElementById("timeline-track");
-    const b = timelineBounds();
-    if (!track || !b) return;
-    const secPerPx = (b.max - b.min) / Math.max(1, track.clientWidth);
-    const dx = (e.clientX - tlDrag.x) * secPerPx;
-    let s = tlDrag.start, en = tlDrag.end;
-    if (tlDrag.mode === "pan") {
-        s += dx; en += dx;
-        const span = en - s;
-        if (s < b.min) { s = b.min; en = s + span; }
-        if (en > b.max) { en = b.max; s = en - span; }
-    } else if (tlDrag.mode === "resize-start") {
-        s = Math.max(b.min, Math.min(en - TIMELINE_MIN_SPAN, s + dx));
-    } else {
-        en = Math.min(b.max, Math.max(s + TIMELINE_MIN_SPAN, en + dx));
-    }
-    tlDrag.moved = tlDrag.moved || Math.abs(dx) > 0;
-    applyWindow(s, en, { commit: false });
-    updateTimeNav();
-    schedulePreviewLoad();
-    e.preventDefault();
-}
-
-function timelinePointerUp(e) {
-    if (!tlDrag) return;
-    const track = document.getElementById("timeline-track");
-    const committed = tlDrag.moved || tlDrag.jumped;
-    tlDrag = null;
-    if (track) {
-        track.classList.remove("dragging");
-        try { track.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    }
-    endWindowDrag();
-    if (committed && customWindow) applyWindow(customWindow.start, customWindow.end);
-}
-
-// Left/Right pan the window; +/- zoom around its centre.
-function timelineKeyDown(e) {
-    const r = viewRange(currentView);
-    const span = rangeSpan(r);
-    if (span == null) return;
-    const step = span * (e.shiftKey ? 0.5 : 0.1);
-    const mid = (r.start + r.end) / 2;
-    switch (e.key) {
-        case "ArrowLeft": applyWindow(r.start - step, r.end - step); break;
-        case "ArrowRight": applyWindow(r.start + step, r.end + step); break;
-        case "+": case "=": {
-            const half = Math.max(TIMELINE_MIN_SPAN / 2, span / 4);
-            applyWindow(mid - half, mid + half);
-            break;
-        }
-        case "-": case "_":
-            applyWindow(mid - span, mid + span);
-            break;
-        default: return;
-    }
-    e.preventDefault();
-}
-
-// Pan every chart horizontally by dragging it (touch: vertical scroll still works).
-function enableChartPan(canvasId) {
-    const cv = document.getElementById(canvasId);
-    if (!cv || cv.dataset.panBound === "1") return;
-    cv.dataset.panBound = "1";
-    let drag = null;
-    cv.style.touchAction = "pan-y";
-    cv.addEventListener("pointerdown", (e) => {
-        if (e.button > 0) return;
-        const r = viewRange(currentView);
-        if (r.start == null || r.end == null) return;      // "All" has no window
-        drag = { x: e.clientX, start: r.start, end: r.end, moved: false };
-        try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-        beginWindowDrag();
-    });
-    cv.addEventListener("pointermove", (e) => {
-        if (!drag) return;
-        const dx = e.clientX - drag.x;
-        if (!drag.moved && Math.abs(dx) < 6) return;        // a tap, not a drag
-        drag.moved = true;
-        cv.classList.add("panning");
-        const span = drag.end - drag.start;
-        const dt = -(dx / Math.max(1, cv.clientWidth)) * span;
-        applyWindow(drag.start + dt, drag.end + dt, { commit: false });
-        updateTimeNav();
-        schedulePreviewLoad();
-        e.preventDefault();
-    });
-    const finish = (e) => {
-        if (!drag) return;
-        const moved = drag.moved;
-        drag = null;
-        cv.classList.remove("panning");
-        try { cv.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-        endWindowDrag();
-        if (moved && customWindow) applyWindow(customWindow.start, customWindow.end);
+    const px = (e) => e.clientX - $("history-chart").getBoundingClientRect().left;
+    const timeAt = (x) => {
+        const a = chart.chartArea;
+        const f = Math.max(0, Math.min(1, (x - a.left) / (a.right - a.left)));
+        return shown.start + f * (shown.end - shown.start);
     };
-    cv.addEventListener("pointerup", finish);
-    cv.addEventListener("pointercancel", finish);
-}
+    const barAt = (x) => {
+        const a = chart.chartArea, n = bins.starts.length;
+        return Math.max(0, Math.min(n - 1, Math.floor((x - a.left) / (a.right - a.left) * n)));
+    };
+    const setHover = (x) => {
+        hoverX = x == null || !rows.length ? null : bins ? barAt(x) : timeAt(x);
+        renderReadout();
+        chart.draw();
+    };
 
-async function loadBounds() {
-    if (typeof fetchHistoryBounds !== "function") return;
-    try {
-        // Never block the first chart load on a slow meta request.
-        const b = await Promise.race([
-            fetchHistoryBounds(),
-            new Promise((resolve) => setTimeout(() => resolve(null), 2500)),
-        ]);
-        if (!b || b.min == null || b.max == null || !(b.max > b.min)) return;
-        historyBounds = { min: b.min, max: b.max };
-        // Now that the newest sample is known, a window parked at the end can
-        // follow new data again.
-        if (anchorUnix != null && anchorUnix >= b.max - LIVE_EDGE_SECONDS &&
-                Date.now() / 1000 - anchorUnix < 300) {
-            anchorUnix = null;
+    area.addEventListener("pointerdown", (e) => {
+        if (!chart || !shown || e.button > 0) return;
+        pointers.set(e.pointerId, px(e));
+        if (e.pointerType === "touch" && pointers.size === 2) {
+            const [a, b] = [...pointers.values()];
+            pinch = { dist: Math.max(20, Math.abs(a - b)), centre: timeAt((a + b) / 2), factor: 1 };
+            down = null;
+            return;
         }
-    } catch (e) { /* timeline stays disabled; history itself still works */ }
-    updateTimeNav();
-}
-
-let timelineReady = null;
-
-function setupTimeline() {
-    const track = document.getElementById("timeline-track");
-    if (!track) return;
-    track.addEventListener("pointerdown", timelinePointerDown);
-    track.addEventListener("pointermove", timelinePointerMove);
-    track.addEventListener("pointerup", timelinePointerUp);
-    track.addEventListener("pointercancel", timelinePointerUp);
-    const win = document.getElementById("timeline-window");
-    if (win) win.addEventListener("keydown", timelineKeyDown);
-    window.addEventListener("resize", () => {
-        const b = timelineBounds();
-        if (b) renderTimelineScale(b);
-        renderTimeline();
+        down = { x: px(e), touch: e.pointerType === "touch" };
+        if (down.touch) setHover(down.x);
+        else area.setPointerCapture(e.pointerId);
     });
-    timelineReady = loadBounds();
+
+    area.addEventListener("pointermove", (e) => {
+        if (!chart || !shown) return;
+        const x = px(e);
+        if (pointers.has(e.pointerId)) pointers.set(e.pointerId, x);
+        if (pinch) {
+            const [a, b] = [...pointers.values()];
+            pinch.factor = pinch.dist / Math.max(20, Math.abs(a - b));
+            return;
+        }
+        if (down && !down.touch && Math.abs(x - down.x) > 6) {
+            selection = { from: down.x, to: x };
+            hoverX = null;
+            const t = [timeAt(down.x), timeAt(x)].sort((a, b) => a - b);
+            chart.draw();
+            $("history-readout").textContent = "Zoom to " + spanText(t[0], t[1]);
+            return;
+        }
+        if (!down || down.touch) setHover(x);
+    });
+
+    const finish = (e) => {
+        pointers.delete(e.pointerId);
+        if (e.pointerType === "touch") {      // keep the values readable, then let go
+            clearTimeout(touchTimer);
+            touchTimer = setTimeout(() => { if (!pointers.size && chart) setHover(null); }, 8000);
+        }
+        if (pinch) {
+            if (pointers.size < 2) {
+                const p = pinch;
+                pinch = null;
+                if (Math.abs(p.factor - 1) > 0.1) zoomBy(p.factor, Math.min(p.centre, nowS()));
+            }
+            return;
+        }
+        const start = down, sel = selection;
+        down = null;
+        selection = null;
+        if (!start || !chart || e.type === "pointercancel") { if (chart) chart.draw(); return; }
+        if (sel) {
+            const t = [timeAt(sel.from), timeAt(sel.to)].sort((a, b) => a - b);
+            if (t[0] < nowS()) setZoom(t[0], t[1]);
+            else setHover(null);
+        } else if (bins && !start.touch) {
+            openBar(barAt(start.x));
+        }
+    };
+    area.addEventListener("pointerup", finish);
+    area.addEventListener("pointercancel", finish);
+    area.addEventListener("pointerleave", (e) => {
+        if (e.pointerType !== "touch" && !down && chart) setHover(null);
+    });
+    area.addEventListener("dblclick", () => {
+        if (state.zoom && !bins) { state.zoom = null; changed(); }
+    });
+    // Ctrl + wheel (and trackpad pinch) zooms; a plain wheel scrolls the page.
+    let wheelTimer = null, wheelFactor = 1;
+    area.addEventListener("wheel", (e) => {
+        if (!e.ctrlKey || !chart || !shown) return;
+        e.preventDefault();
+        wheelFactor *= Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.01);
+        const centre = Math.min(timeAt(px(e)), nowS());
+        clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(() => { const f = wheelFactor; wheelFactor = 1; zoomBy(f, centre); }, 120);
+    }, { passive: false });
 }
 
-// Rebuild charts with the new palette when the theme changes.
-window.addEventListener("themechange", () => {
-    COLORS = getChartColors();
-    for (const k of Object.keys(charts)) {
-        if (charts[k]) charts[k].destroy();
-        delete charts[k];
+function openBar(i) {
+    const target = { day: "day", month: "month" }[bins.unit];
+    if (!target || bins.values.every((v) => v[i] == null)) return;
+    state.period = target;
+    goToDate(bins.starts[i] + 1);
+}
+
+/* ---------------- Link to a view ---------------- */
+function writeUrl() {
+    const p = new URLSearchParams({ period: state.period, show: state.metric });
+    if (state.anchor != null) p.set("at", Math.round(state.anchor));
+    if (state.zoom) { p.set("s", Math.round(state.zoom.start)); p.set("e", Math.round(state.zoom.end)); }
+    try { history.replaceState(null, "", location.pathname + "?" + p); } catch (e) { /* optional */ }
+}
+
+function readUrl() {
+    const p = new URLSearchParams(location.search);
+    const num = (k) => p.get(k) && isFinite(Number(p.get(k))) ? Number(p.get(k)) : null;
+    // Links shared from the previous version of this page used "view" and "t".
+    const old = { seconds: "hour", minutes: "hour", hours: "week", days: "month", months: "year", all: "all" };
+    const period = p.get("period") || old[p.get("view")];
+    if (period === "all" || HistoryTime.PERIODS.includes(period)) state.period = period;
+    if (Object.hasOwn(METRICS, p.get("show") || "")) state.metric = p.get("show");
+    const at = num("at") != null ? num("at") : num("t");
+    if (at != null && at > 0 && at < nowS() && state.period !== "all") state.anchor = at;
+    const s = num("s"), e = num("e");
+    if (s != null && e != null && s > 0 && e - s >= 60 && s < nowS()) {
+        state.zoom = { start: s, end: Math.min(e, nowS()) };
+        if (state.period !== "all" && state.anchor == null && !isCurrent(state.zoom)) state.anchor = (s + e) / 2;
     }
-    initCharts();
-    loadHistory();
-});
+}
 
-window.addEventListener("popstate", () => {
-    readStateFromURL();
-    syncViewButtons();
-    updateTimeNav();
-    loadHistory();
-});
-
+/* ---------------- Start ---------------- */
 document.addEventListener("DOMContentLoaded", async () => {
-    readStateFromURL();
-    initCharts();
-    setupViewButtons();
-    setupTimeNav();
-    setupTimeline();
-    setupShare();
-    setupExport();
-    renderTimeline();
-    // Wait (briefly) for the archive bounds so the first query is clipped to
-    // real data — otherwise "Months" would scan empty time before the start.
-    if (timelineReady) await timelineReady;
-    updateTimeNav();
-    writeState();
-    loadHistory();
-    // Auto-refresh only live, cheap ranges. A pinned window is static, and a
-    // multi-day live window does not gain detail every 30 s.
+    try { state.hidden = JSON.parse(localStorage.getItem("history:hidden")) || {}; } catch (e) { /* optional */ }
+    readUrl();
+    setupControls();
+    setupChartInput();
+    updateControls();
+    const gotBounds = fetchHistoryBounds().then((b) => { bounds = b; }).catch(() => {});
+    // Wait for the recording's limits, but never hold the first chart up long.
+    await Promise.race([gotBounds, new Promise((r) => setTimeout(r, 2500))]);
+    updateControls();
+    load();
+    gotBounds.then(updateControls);
+
+    // Follow new data while the window includes now.
     setInterval(() => {
-        if (anchorUnix != null) return;
-        const span = rangeSpan(viewRange(currentView));
-        const cheapView = currentView === "seconds" || currentView === "minutes";
-        if (cheapView || (span != null && span <= 86400)) loadHistory();
-    }, 30000);
+        const r = currentRange();
+        if (document.hidden || hoverX != null || selection || !isCurrent(r)) return;
+        const every = r.end - r.start > 2 * HistoryTime.DAY ? 300 : 30;
+        if (Date.now() - lastLoadAt < every * 1000 - 1000) return;
+        updateControls();
+        load(true);
+    }, 10000);
+
+    let width = 0;
+    window.addEventListener("resize", () => {
+        const w = $("history-chart-area").clientWidth;
+        if (chart && (w < 560) !== (width < 560)) render();
+        width = w;
+    });
+    window.addEventListener("themechange", () => { COLORS = themeColors(); if (chart) render(); });
 });

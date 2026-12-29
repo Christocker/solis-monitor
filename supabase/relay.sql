@@ -1,5 +1,5 @@
 -- ============================================================
--- Public relay control queue
+-- Relay control queue for the hosted site
 -- ============================================================
 -- The hosted site is static: it cannot reach the inverter or Home Assistant.
 -- So it writes an *intent* here, and the local Solis Monitor (which owns the
@@ -9,14 +9,12 @@
 --   website  <--SELECT-- relay_status  <--written by-- local monitor
 --
 -- Security:
---   * relay_status is public read (it only mirrors what the dashboard shows).
---   * relay_control is public write: the site's button has no login, so the
---     anon key shipped in the page can queue ON/OFF. Anyone who finds the
---     site can therefore toggle the charger -- accepted trade-off.
+--   * This file gives the public (anon) key no access at all. The site works
+--     once auth_lockdown.sql allows the signed-in PIN user.
 --   * The 3 s throttle trigger below limits command spam.
 --   * The local monitor uses the service_role key, which bypasses RLS.
 --
--- Safe to run more than once.
+-- Safe to run more than once; it does not undo auth_lockdown.sql.
 -- ============================================================
 
 -- ------------------------------------------------------------
@@ -70,45 +68,25 @@ alter table public.relay_control enable row level security;
 alter table public.relay_status  enable row level security;
 alter table public.relay_config  enable row level security;
 
--- Public can read the relay state (same information as the dashboard).
+-- Remove the public policies that older versions of this file created.
+-- auth_lockdown.sql creates the signed-in-only replacements.
 drop policy if exists relay_status_read on public.relay_status;
-create policy relay_status_read on public.relay_status
-    for select to anon, authenticated using (true);
-
-grant select on public.relay_status to anon, authenticated;
-
--- Public read/write: the website button has no login. See the header note.
 drop policy if exists relay_control_read on public.relay_control;
-create policy relay_control_read on public.relay_control
-    for select to anon, authenticated using (true);
-
 drop policy if exists relay_control_write on public.relay_control;
-create policy relay_control_write on public.relay_control
-    for update to anon, authenticated using (true) with check (true);
+drop policy if exists relay_config_read on public.relay_config;
+drop policy if exists relay_config_write on public.relay_config;
 
-grant select, update on public.relay_control to anon, authenticated;
+-- Table-level REVOKE also removes the old column-level UPDATE grants.
+revoke all on public.relay_status  from anon;
+revoke all on public.relay_control from anon;
+revoke all on public.relay_config  from anon;
 
 -- PostgREST roles need explicit table privileges; RLS only filters rows.
 -- The local monitor writes with the service_role key (it bypasses RLS, but
 -- still needs GRANT), otherwise every poll fails with 403.
 grant all on public.relay_control to service_role;
 grant all on public.relay_status  to service_role;
-
--- Rule settings: public read/write for the two thresholds and the enable
--- switch. Column-level grants keep requested_at/applied_at monitor-only.
-drop policy if exists relay_config_read on public.relay_config;
-create policy relay_config_read on public.relay_config
-    for select to anon, authenticated using (true);
-
-drop policy if exists relay_config_write on public.relay_config;
-create policy relay_config_write on public.relay_config
-    for update to anon, authenticated using (true) with check (true);
-
-grant select on public.relay_config to anon, authenticated;
-revoke update on public.relay_config from anon, authenticated;
-grant update (on_soc, off_soc, enabled, requested_by)
-    on public.relay_config to anon, authenticated;
-grant all on public.relay_config to service_role;
+grant all on public.relay_config  to service_role;
 
 -- Timestamp the request server-side so a client cannot fake "newer" settings.
 -- Only settings-column updates touch requested_at; the monitor's applied_at

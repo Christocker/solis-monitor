@@ -10,7 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>History — Solis Monitor</title>
-    <link rel="stylesheet" href="css/style.css?v=20261115j">
+    <link rel="stylesheet" href="css/style.css?v=20261229b">
+    <link rel="stylesheet" href="css/history.css?v=20261229b">
 </head>
 <body>
     <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
@@ -86,123 +87,81 @@
     </div>
 
     <main class="main">
-        <header class="page-header">
+        <header class="page-header history-header">
             <h1>History</h1>
-            <p class="subtitle">Recorded readings — drag the time window or pick a range</p>
         </header>
 
-        <div class="range-bar">
-            <div class="range-buttons">
-                <button class="range-btn" data-range="seconds">Seconds</button>
-                <button class="range-btn active" data-range="minutes">Minutes</button>
-                <button class="range-btn" data-range="hours">Hours</button>
-                <button class="range-btn" data-range="days">Days</button>
-                <button class="range-btn" data-range="months">Months</button>
+        <div class="history-controls">
+            <div class="segmented" role="group" aria-label="Period">
+                <button type="button" class="period-btn" data-period="hour">Hour</button>
+                <button type="button" class="period-btn active" data-period="day">Day</button>
+                <button type="button" class="period-btn" data-period="week">Week</button>
+                <button type="button" class="period-btn" data-period="month">Month</button>
+                <button type="button" class="period-btn" data-period="year">Year</button>
+                <button type="button" class="period-btn" data-period="all">All</button>
             </div>
-            <div class="time-nav">
-                <button id="nav-prev" class="nav-btn" title="Earlier window" aria-label="Earlier window">&lsaquo;</button>
-                <input type="datetime-local" id="nav-time" class="time-input" step="60" aria-label="Window end time">
-                <button id="nav-next" class="nav-btn" title="Later window" aria-label="Later window">&rsaquo;</button>
-                <button id="nav-now" class="nav-btn latest" title="Jump to the latest data">Latest</button>
+            <div class="history-when">
+                <button type="button" id="history-prev" class="round-btn" aria-label="Previous" title="Previous (&larr;)">&lsaquo;</button>
+                <label class="history-date" title="Pick a date">
+                    <span id="history-title" class="history-title" aria-live="polite">Today</span>
+                    <span id="history-subtitle" class="history-subtitle">&nbsp;</span>
+                    <input type="date" id="history-date" aria-label="Go to date">
+                </label>
+                <button type="button" id="history-next" class="round-btn" aria-label="Next" title="Next (&rarr;)">&rsaquo;</button>
+                <button type="button" id="history-now" class="pill-btn">Now</button>
             </div>
-            <span id="nav-label" class="nav-label"></span>
         </div>
 
-        <div class="timeline" id="timeline">
-            <div class="timeline-track" id="timeline-track">
-                <div class="timeline-window" id="timeline-window" role="slider" tabindex="0"
-                     aria-label="Visible time window — drag to move, edges to zoom">
-                    <span class="timeline-grip left" data-edge="start"></span>
-                    <span class="timeline-window-label" id="timeline-window-label"></span>
-                    <span class="timeline-grip right" data-edge="end"></span>
+        <section class="card history-card" id="history-chart-card">
+            <div class="metric-tabs" role="group" aria-label="What to show">
+                <button type="button" class="metric-btn active" data-metric="power">Power</button>
+                <button type="button" class="metric-btn" data-metric="energy">Energy</button>
+                <button type="button" class="metric-btn" data-metric="soc">Battery level</button>
+                <button type="button" class="metric-btn" data-metric="panels">Panels</button>
+                <button type="button" class="metric-btn" data-metric="battery">Battery V/A</button>
+                <button type="button" class="metric-btn" data-metric="grid">Grid</button>
+                <button type="button" class="metric-btn" data-metric="loads">Loads</button>
+            </div>
+            <div class="history-readout" id="history-readout"></div>
+            <div class="history-legend" id="history-legend" role="group" aria-label="Lines shown"></div>
+            <div class="history-chart-area" id="history-chart-area">
+                <canvas id="history-chart" role="img" aria-label="History chart"></canvas>
+                <div class="history-message" id="history-message" hidden>
+                    <p id="history-message-text"></p>
+                    <button type="button" class="pill-btn" id="history-message-btn"></button>
                 </div>
             </div>
-            <div class="timeline-scale" id="timeline-scale" aria-hidden="true"></div>
+            <div class="history-tools">
+                <span class="history-hint"><span class="for-mouse" id="history-hint-mouse">Drag across the chart to zoom in.</span><span class="for-touch">Slide to read values. Pinch to zoom.</span></span>
+                <button type="button" id="history-reset" class="pill-btn primary" hidden>Reset zoom</button>
+                <button type="button" id="history-zoom-out" class="round-btn" aria-label="Zoom out" title="Zoom out (&minus;)">&minus;</button>
+                <button type="button" id="history-zoom-in" class="round-btn" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            </div>
+        </section>
+
+        <div class="history-summary">
+            <div class="stat"><span class="stat-label">Solar produced</span><span class="stat-value" id="sum-solar">--</span></div>
+            <div class="stat"><span class="stat-label">House used</span><span class="stat-value" id="sum-used">--</span></div>
+            <div class="stat"><span class="stat-label">Battery charged</span><span class="stat-value" id="sum-charged">--</span></div>
+            <div class="stat"><span class="stat-label">Battery supplied</span><span class="stat-value" id="sum-discharged">--</span></div>
+            <div class="stat"><span class="stat-label">Battery low &ndash; high</span><span class="stat-value" id="sum-soc">--</span></div>
+            <div class="stat"><span class="stat-label">Grid connected</span><span class="stat-value" id="sum-grid">--</span></div>
         </div>
 
-        <div class="stat-grid history-stats">
-            <div class="stat"><span class="stat-label">PV Generation</span><div><span class="stat-value" id="stat-pv-kwh">--</span> <span class="stat-unit">kWh</span></div></div>
-            <div class="stat"><span class="stat-label">Avg PV Power</span><div><span class="stat-value" id="stat-pv-avg">--</span> <span class="stat-unit">W</span></div></div>
-            <div class="stat"><span class="stat-label">Peak PV Power</span><div><span class="stat-value" id="stat-pv-peak">--</span> <span class="stat-unit">W</span></div></div>
-            <div class="stat"><span class="stat-label">Avg PV1 Voltage</span><div><span class="stat-value" id="stat-pv1-v-avg">--</span> <span class="stat-unit">V</span></div></div>
-            <div class="stat"><span class="stat-label">Avg PV2 Voltage</span><div><span class="stat-value" id="stat-pv2-v-avg">--</span> <span class="stat-unit">V</span></div></div>
-            <div class="stat"><span class="stat-label">Avg Grid Voltage</span><div><span class="stat-value" id="stat-grid-v-avg">--</span> <span class="stat-unit">V</span></div></div>
-            <div class="stat"><span class="stat-label">Avg Grid Frequency</span><div><span class="stat-value" id="stat-grid-f-avg">--</span> <span class="stat-unit">Hz</span></div></div>
-            <div class="stat"><span class="stat-label">Grid Time</span><div><span class="stat-value" id="stat-grid-time">--</span> <span class="stat-unit">min</span></div></div>
-            <div class="stat"><span class="stat-label">Avg Battery Voltage</span><div><span class="stat-value" id="stat-batt-v-avg">--</span> <span class="stat-unit">V</span></div></div>
-            <div class="stat"><span class="stat-label">Avg Battery Current</span><div><span class="stat-value" id="stat-batt-a-avg">--</span> <span class="stat-unit">A</span></div></div>
-            <div class="stat"><span class="stat-label">Avg Battery Power</span><div><span class="stat-value" id="stat-batt-w-avg">--</span> <span class="stat-unit">W</span></div></div>
-            <div class="stat"><span class="stat-label">Avg Battery SOC</span><div><span class="stat-value" id="stat-soc-avg">--</span> <span class="stat-unit">%</span></div></div>
-            <div class="stat"><span class="stat-label">Avg Battery SOH</span><div><span class="stat-value" id="stat-soh-avg">--</span> <span class="stat-unit">%</span></div></div>
-            <div class="stat"><span class="stat-label">Avg House Load</span><div><span class="stat-value" id="stat-house-avg">--</span> <span class="stat-unit">W</span></div></div>
-            <div class="stat"><span class="stat-label">Avg Backup Load</span><div><span class="stat-value" id="stat-backup-avg">--</span> <span class="stat-unit">W</span></div></div>
-        </div>
-
-        <div class="charts-grid">
-            <section class="card chart-card chart-overview-card">
-                <header class="card-header"><h2>Overview</h2><span class="card-icon grid-icon"><svg aria-hidden="true" focusable="false"><use href="#i-chart"/></svg></span></header>
-                <div class="chart-wrap chart-wrap-tall"><canvas id="chart-overview"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>PV Power</h2><span class="card-icon sun-icon"><svg aria-hidden="true" focusable="false"><use href="#i-sun"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-pv"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>PV1 Voltage</h2><span class="card-icon sun-icon"><svg aria-hidden="true" focusable="false"><use href="#i-sun"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-pv1-v"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>PV1 Current</h2><span class="card-icon sun-icon"><svg aria-hidden="true" focusable="false"><use href="#i-sun"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-pv1-a"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>PV2 Voltage</h2><span class="card-icon sun-icon"><svg aria-hidden="true" focusable="false"><use href="#i-sun"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-pv2-v"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>PV2 Current</h2><span class="card-icon sun-icon"><svg aria-hidden="true" focusable="false"><use href="#i-sun"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-pv2-a"></canvas></div>
-            </section>
-
-            <section class="card chart-card">
-                <header class="card-header"><h2>Grid Voltage</h2><span class="card-icon grid-icon"><svg aria-hidden="true" focusable="false"><use href="#i-grid"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-grid-v"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>Grid Frequency</h2><span class="card-icon grid-icon"><svg aria-hidden="true" focusable="false"><use href="#i-grid"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-grid-f"></canvas></div>
-            </section>
-
-            <section class="card chart-card">
-                <header class="card-header"><h2>Battery Voltage</h2><span class="card-icon batt-icon"><svg aria-hidden="true" focusable="false"><use href="#i-battery"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-batt-v"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>Battery Current</h2><span class="card-icon batt-icon"><svg aria-hidden="true" focusable="false"><use href="#i-battery"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-batt-a"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>Battery Power</h2><span class="card-icon batt-icon"><svg aria-hidden="true" focusable="false"><use href="#i-battery"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-batt-w"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>Battery SOC</h2><span class="card-icon batt-icon"><svg aria-hidden="true" focusable="false"><use href="#i-battery"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-soc"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>Battery SOH</h2><span class="card-icon batt-icon"><svg aria-hidden="true" focusable="false"><use href="#i-battery"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-soh"></canvas></div>
-            </section>
-
-            <section class="card chart-card">
-                <header class="card-header"><h2>House Load</h2><span class="card-icon load-icon"><svg aria-hidden="true" focusable="false"><use href="#i-zap"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-house-load"></canvas></div>
-            </section>
-            <section class="card chart-card">
-                <header class="card-header"><h2>Backup Load</h2><span class="card-icon load-icon"><svg aria-hidden="true" focusable="false"><use href="#i-zap"/></svg></span></header>
-                <div class="chart-wrap"><canvas id="chart-backup-load"></canvas></div>
-            </section>
-        </div>
+        <details class="card history-details">
+            <summary>All measurements for this period</summary>
+            <div class="history-table-wrap">
+                <table>
+                    <thead><tr><th scope="col">Measurement</th><th scope="col">Lowest</th><th scope="col">Average</th><th scope="col">Highest</th></tr></thead>
+                    <tbody id="history-details-body"></tbody>
+                </table>
+            </div>
+            <p class="history-note">Longer periods use averaged points, so brief spikes may not appear in lowest and highest, and battery totals marked ~ read slightly low.</p>
+            <div class="history-actions">
+                <button type="button" id="history-csv" class="pill-btn">Download CSV</button>
+                <button type="button" id="history-share" class="pill-btn">Copy link to this view</button>
+            </div>
+        </details>
     </main>
 
     <nav class="tab-bar">
@@ -211,10 +170,10 @@
         <a href="system.html" class="tab-link" aria-label="System"><svg aria-hidden="true" focusable="false"><use href="#i-gear"/></svg><span>System</span></a>
     </nav>
 
-<script src="config.js?v=20261115j"></script>
-<script src="js/auth.js?v=20261115j"></script>
-<script src="js/common.js?v=20261115j"></script>
-<script src="js/chart.umd.min.js?v=20261115j"></script>
-<script src="js/history.js?v=20261115j"></script>
+<script src="config.js?v=20261229b"></script>
+<script src="js/auth.js?v=20261229b"></script>
+<script src="js/common.js?v=20261229b"></script>
+<script src="js/chart.umd.min.js?v=20261229b"></script>
+<script src="js/history.js?v=20261229b"></script>
 </body>
 </html>

@@ -14,6 +14,9 @@ Deliberately conservative:
     local service and its own health checks never lock themselves out.
   * A MAC allowlist is a convenience filter, not real security (MACs can be
     spoofed). The password is what actually keeps people out.
+  * Requests that change something are refused when another website sent them.
+    Allowlisted devices need no login, so without this any page open in their
+    browser could switch the relay.
 """
 
 import hmac
@@ -23,6 +26,7 @@ import subprocess
 import threading
 import time
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from flask import (
     jsonify, redirect, render_template, request, session, url_for,
@@ -174,6 +178,22 @@ def _safe_next(target):
     return target
 
 
+def _is_cross_site():
+    """True when a browser sent this request from a different website.
+
+    Browsers add Origin to every cross-site POST and pages cannot forge it.
+    Tools such as curl send neither header; they are not the threat here.
+    """
+    origin = request.headers.get("Origin")
+    if origin is not None:
+        try:
+            return urlsplit(origin).netloc.lower() != request.host.lower()
+        except ValueError:
+            return True
+    site = request.headers.get("Sec-Fetch-Site")
+    return site is not None and site not in ("same-origin", "none")
+
+
 # ----------------------------------------------------------------------
 # Flask wiring
 # ----------------------------------------------------------------------
@@ -182,6 +202,16 @@ def init_app(app):
     app.permanent_session_lifetime = timedelta(days=DASHBOARD_SESSION_DAYS)
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+    @app.before_request
+    def _block_cross_site():
+        # Runs before the gate: local and allowlisted devices are not exempt.
+        if request.method in ("GET", "HEAD", "OPTIONS") or not _is_cross_site():
+            return None
+        return jsonify({
+            "error": "cross_site_request",
+            "detail": "This request came from another website.",
+        }), 403
 
     @app.before_request
     def _gate():

@@ -1,0 +1,179 @@
+/* History page. Identical in web/ and dashboard_app/static/. */
+
+.history-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 14px 24px;
+    margin-bottom: 16px;
+}
+
+.segmented {
+    display: inline-flex;
+    gap: 2px;
+    padding: 4px;
+    background: var(--surface-pressed);
+    border-radius: var(--radius-pill);
+}
+.period-btn, .metric-btn, .round-btn, .pill-btn, .legend-chip {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+}
+.period-btn { padding: 8px 16px; }
+.period-btn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-xs); }
+
+.history-when { display: flex; align-items: center; gap: 8px; }
+.round-btn {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    font-size: 20px;
+    line-height: 1;
+    color: var(--text);
+    background: var(--surface);
+    border-color: var(--hairline-strong);
+}
+.pill-btn {
+    padding: 9px 16px;
+    color: var(--text);
+    background: var(--surface);
+    border-color: var(--hairline-strong);
+    white-space: nowrap;
+}
+.pill-btn.primary { color: #fff; background: #0071e3; border-color: transparent; }
+.round-btn:disabled, .pill-btn:disabled { opacity: 0.35; cursor: default; }
+
+/* The whole label is the date button: a transparent date field covers it. */
+.history-date {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 230px;
+    min-height: 48px;
+    padding: 4px 14px;
+    border-radius: var(--radius-sm);
+    text-align: center;
+    cursor: pointer;
+}
+.history-date:focus-within { outline: 2px solid var(--tint); }
+.history-date input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+}
+.history-title { font-size: 17px; font-weight: 650; color: var(--text); }
+.history-title::after { content: " \25BE"; color: var(--text-tertiary); font-size: 13px; }
+.history-subtitle { font-size: 12px; color: var(--text-tertiary); }
+
+.history-card { padding: 20px; margin-bottom: 16px; }
+.metric-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
+.metric-btn { padding: 8px 14px; }
+.metric-btn.active { color: var(--bg); background: var(--text); }
+
+.history-readout { min-height: 20px; font-size: 13px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.history-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+.legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    font-weight: 500;
+    font-size: 13px;
+    border-color: var(--hairline-strong);
+}
+.legend-chip strong { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
+.legend-chip[aria-pressed="false"] { opacity: 0.55; border-style: dashed; }
+.legend-chip[aria-pressed="false"] strong { display: none; }
+.legend-swatch { width: 14px; border-top: 3px solid currentColor; border-radius: 2px; }
+.legend-swatch.dashed { border-top-style: dashed; }
+
+.history-chart-area {
+    position: relative;
+    height: clamp(280px, 48vh, 460px);
+    cursor: crosshair;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: opacity 0.15s;
+}
+.is-loading .history-chart-area { opacity: 0.4; }
+.history-message {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: var(--surface);
+    color: var(--text-secondary);
+    cursor: default;
+}
+.history-message[hidden], .pill-btn[hidden] { display: none; }
+
+.history-tools { display: flex; align-items: center; gap: 8px; margin-top: 12px; min-height: 40px; }
+.history-hint { flex: 1; font-size: 12px; color: var(--text-tertiary); }
+.for-touch { display: none; }
+
+.history-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.history-summary .stat { background: var(--surface); }
+.history-summary .stat-value { font-size: 20px; }
+
+.history-details { padding: 0 20px; }
+.history-details summary { padding: 18px 0; font-size: 14px; font-weight: 600; cursor: pointer; }
+.history-table-wrap { overflow-x: auto; }
+.history-details table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.history-details th, .history-details td { padding: 9px 8px; text-align: right; border-top: 1px solid var(--hairline); white-space: nowrap; }
+.history-details th:first-child { padding-left: 0; text-align: left; font-weight: 500; color: var(--text-secondary); }
+.history-details thead th { border-top: 0; font-size: 12px; font-weight: 500; color: var(--text-tertiary); }
+.history-note { margin: 12px 0; font-size: 12px; color: var(--text-tertiary); }
+.history-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 20px; }
+
+@media (hover: hover) and (pointer: fine) {
+    .period-btn:hover, .metric-btn:not(.active):hover { color: var(--text); }
+    .metric-btn:not(.active):hover, .legend-chip:hover, .history-date:hover,
+    .round-btn:hover:not(:disabled), .pill-btn:not(.primary):hover:not(:disabled) { background: var(--surface-pressed); }
+}
+@media (pointer: coarse) {
+    .for-mouse { display: none; }
+    .for-touch { display: inline; }
+    .period-btn, .metric-btn, .pill-btn, .legend-chip { min-height: 44px; }
+    .round-btn { width: 44px; height: 44px; }
+}
+@media (max-width: 640px) {
+    /* The tab bar already says History; give the space to the chart. */
+    .history-header { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+    .history-controls { gap: 8px; }
+    .segmented { display: flex; width: 100%; }
+    .period-btn { flex: 1; padding: 8px 0; }
+    .history-when { width: 100%; }
+    .history-date { flex: 1; min-width: 0; padding: 4px; }
+    .history-title { font-size: 16px; }
+    .history-card { padding: 14px; }
+    .metric-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px 12px; padding: 0 14px; scrollbar-width: none; }
+    .metric-btn { flex: none; }
+    .history-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .legend-chip { flex-wrap: wrap; gap: 0 7px; padding: 6px 10px; border-radius: 12px; text-align: left; }
+    .legend-chip strong { flex-basis: 100%; }
+    .history-chart-area { height: 280px; }
+    .history-summary { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .history-summary .stat { padding: 12px 14px; }
+    .history-summary .stat-value { font-size: 17px; }
+}

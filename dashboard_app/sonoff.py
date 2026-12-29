@@ -47,6 +47,7 @@ _STATE_FILE = os.path.join(
 )
 
 _HTTP_TIMEOUT = 5.0
+MANUAL_REASON = "manual override"      # last_action reason of a manual switch
 _STATE_TTL = 5.0            # seconds a fetched relay state stays valid
 
 
@@ -232,7 +233,7 @@ class SonoffController:
             return self.status()
         want = "on" if on else "off"
         if state != want:
-            if self._act(want, "manual override", ignore_gap=True):
+            if self._act(want, MANUAL_REASON, ignore_gap=True):
                 with self._lock:
                     self._manual_until = time.time() + SONOFF_MANUAL_HOLD_S
         return self.status()

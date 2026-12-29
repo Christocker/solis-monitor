@@ -198,6 +198,10 @@ revoke execute on function public.history_buckets_fast(
 grant execute on function public.history_buckets_fast(
     double precision, double precision, integer) to authenticated, service_role;
 
+-- Internal helper (security definer): never callable from the website.
+revoke execute on function public.readings_rollup_refresh(
+    double precision, double precision) from public, anon, authenticated;
+
 grant usage on schema public to authenticated;
 
 notify pgrst, 'reload schema';

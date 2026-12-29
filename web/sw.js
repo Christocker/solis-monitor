@@ -3,13 +3,14 @@
    deploy that changes JS/CSS without touching sw.js still refreshes.
    Supabase data is deliberately NOT cached: it is private to the signed-in
    user and must disappear when the device is locked. */
-const VERSION = "20261115j";
+const VERSION = "20261229b";
 const CACHE = "solis-" + VERSION;
 const SHELL = [
     "./", "./index.html", "./history", "./history.html",
     "./system", "./system.html",
     "./login", "./login.html",
     "./css/style.css?v=" + VERSION,
+    "./css/history.css?v=" + VERSION,
     "./config.js?v=" + VERSION,
     "./js/auth.js?v=" + VERSION,
     "./js/common.js?v=" + VERSION,

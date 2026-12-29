@@ -2,7 +2,7 @@
 CLOUD SYNC (integrated into the dashboard process).
 
 Reads the shared Modbus snapshot (the dashboard's own Modbus connection)
-and pushes it to a Supabase cloud database every ~2 seconds, so the
+and pushes it to a Supabase cloud database every ~10 seconds, so the
 Vercel-hosted website can show live data from anywhere.
 
 This module is used in two ways:
@@ -15,6 +15,7 @@ The sync itself is STRICTLY READ-ONLY toward the inverter.
 """
 
 import json
+import math
 import os
 import socket
 import threading
@@ -24,14 +25,27 @@ from datetime import datetime, timezone
 import requests
 
 # One keep-alive session for every Supabase call (avoids a TLS handshake
-# per 2-second upload).
+# per upload).
 _SESSION = requests.Session()
 
 from .config import CONFIG
 from . import normalize
 
-# How often to push a reading to the cloud (seconds).
-SYNC_INTERVAL = 2.0
+
+def _sync_interval():
+    """CLOUD_SYNC_INTERVAL from the environment (default 10 s, minimum 2 s)."""
+    try:
+        value = float(os.environ.get("CLOUD_SYNC_INTERVAL", ""))
+    except ValueError:
+        return 10.0
+    return max(2.0, value) if math.isfinite(value) else 10.0
+
+
+# How often to push a reading to the cloud (seconds). Every upload is a stored
+# row plus a logged API request, and Supabase limits both, so this is slower
+# than the local 2 s recording. The website treats data older than 45 s as
+# offline: stay well below that.
+SYNC_INTERVAL = _sync_interval()
 
 # Column names for the Supabase "readings" table (match the SQLite logger).
 READINGS_COLUMNS = [
@@ -112,6 +126,31 @@ def build_row(snapshot):
     return row
 
 
+def build_upload_row(snapshot, now=None):
+    """Timestamped row ready to upload, or None when the inverter is offline.
+
+    An all-empty row must never be uploaded: the website judges whether the
+    system is online from the newest row's age.
+    """
+    row = build_row(snapshot)
+    if all(value is None for value in row.values()):
+        return None
+    row["ts_unix"] = time.time() if now is None else now
+    row["ts_iso"] = time.strftime(
+        "%Y-%m-%d %H:%M:%S", time.localtime(row["ts_unix"])
+    )
+    return row
+
+
+def next_deadline(previous, interval, now):
+    """Next upload time on a steady cadence.
+
+    Ticks missed during a slow or failed upload are skipped. Catching up would
+    send a burst of near-identical rows as fast as the network allows.
+    """
+    return max(previous + interval, now)
+
+
 def sync_system_info(snapshot, url, key, capacity_kwh=None):
     """Write the system identity row (serial, model, protocol, capacity).
 
@@ -185,6 +224,7 @@ class CloudSyncer:
         self._url, self._key = get_credentials()
         # Health / heartbeat state
         self._last_ok = None
+        self._inverter_offline = False  # nothing to upload, but sync is alive
         self._errors = 0
         self._last_error = None
         self._last_heartbeat = 0.0
@@ -226,20 +266,22 @@ class CloudSyncer:
         if now - self._last_heartbeat < HEARTBEAT_INTERVAL:
             return
         self._last_heartbeat = now
+        # With the inverter offline there is nothing to upload, so the last
+        # upload gets old although this laptop is fine. Report "alive now", or
+        # the website would say LAPTOP OFFLINE instead of INVERTER OFFLINE.
+        last_sync = now if self._inverter_offline else self._last_ok
         try:
             supabase_upsert("sync_status", [{
                 "id": 1,
                 "laptop_host": socket.gethostname(),
-                "last_sync_unix": self._last_ok,
+                "last_sync_unix": last_sync,
                 "last_sync_iso": time.strftime(
                     "%Y-%m-%d %H:%M:%S",
-                    time.localtime(self._last_ok or now)),
+                    time.localtime(last_sync or now)),
                 "last_error": self._last_error,
                 "error_count": self._errors,
                 "active_alerts": self._active_alerts(),
             }], self._url, self._key, on_conflict="id")
-            if self._last_ok is None:
-                self._last_ok = time.time()
         except requests.RequestException:
             pass          # heartbeat is best-effort
 
@@ -299,7 +341,7 @@ class CloudSyncer:
             data = lifetime.peek()
             if not data:
                 # The API's lifetime worker warms this cache in its own
-                # thread; retry soon without blocking the 2-second upload loop.
+                # thread; retry soon without blocking the upload loop.
                 self._last_lifetime = now - ENERGY_INTERVAL + 15
                 return
             self._last_lifetime = now
@@ -333,7 +375,6 @@ class CloudSyncer:
         sync_started = False
         next_tick = time.monotonic()
         while not self._stop_event.is_set():
-            next_tick += self._interval
             try:
                 raw, errors = self._reader.get_raw_snapshot()
                 identification = self._reader.get_identification()
@@ -363,15 +404,9 @@ class CloudSyncer:
                             print(" Cloud sync: battery_capacity_kwh column missing "
                                   "- run supabase/schema.sql to sync capacity.")
 
-                row = build_row(snapshot)
-                row["ts_unix"] = time.time()
-                row["ts_iso"] = time.strftime(
-                    "%Y-%m-%d %H:%M:%S", time.localtime(row["ts_unix"])
-                )
-
-                # Inverter offline -> every field is None. Don't push junk
-                # rows (the website reads the newest row's age for liveness).
-                if any(v is not None for v in row.values()):
+                row = build_upload_row(snapshot)
+                self._inverter_offline = row is None
+                if row is not None:
                     supabase_post("readings", [row], self._url, self._key)
                     self._last_ok = time.time()
                     self._errors = 0
@@ -398,6 +433,7 @@ class CloudSyncer:
 
             # Sleep only the remainder of the interval so the upload
             # cadence stays exactly SYNC_INTERVAL (not interval + upload time).
+            next_tick = next_deadline(next_tick, self._interval, time.monotonic())
             delay = next_tick - time.monotonic()
             if delay > 0:
                 self._stop_event.wait(delay)

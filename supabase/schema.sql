@@ -2,6 +2,10 @@
 -- solis-monitor: Supabase schema
 -- Run this in the Supabase SQL Editor (Dashboard > SQL > New query).
 -- It creates the tables the laptop syncs to and the website reads from.
+--
+-- PRIVATE BY DEFAULT: this file never gives the public (anon) key access.
+-- auth_lockdown.sql then lets the signed-in PIN user read. Safe to re-run at
+-- any time; it does not undo auth_lockdown.sql.
 -- ============================================================
 
 -- Readings table: one row per sync (~every 2 seconds).
@@ -48,33 +52,25 @@ alter table public.system_info add column if not exists battery_capacity_kwh dou
 -- Row Level Security (RLS)
 -- ============================================================
 -- The laptop inserts with the service_role key (bypasses RLS).
--- The website reads with the anon key. These policies let the
--- anon key SELECT (read-only) but never INSERT/UPDATE/DELETE.
+-- The website reads as a signed-in user, allowed by auth_lockdown.sql.
+-- With RLS on and no policy for anon, the public key can read nothing.
 
 alter table public.readings enable row level security;
 alter table public.system_info enable row level security;
 
--- Anyone (with the anon key) can read readings.
+-- Remove the public read policies that older versions of this file created.
 drop policy if exists "readings public read" on public.readings;
-create policy "readings public read"
-    on public.readings for select
-    using (true);
+drop policy if exists "system_info public read" on public.system_info;
 
--- Only the service role (or an authenticated user) can write.
+-- Only the service role can write.
 drop policy if exists "readings service write" on public.readings;
 create policy "readings service write"
-    on public.readings for insert
+    on public.readings for insert to service_role
     with check (true);
-
--- System info: anyone can read, only service role can write.
-drop policy if exists "system_info public read" on public.system_info;
-create policy "system_info public read"
-    on public.system_info for select
-    using (true);
 
 drop policy if exists "system_info service write" on public.system_info;
 create policy "system_info service write"
-    on public.system_info for all
+    on public.system_info for all to service_role
     using (true)
     with check (true);
 
@@ -82,13 +78,12 @@ create policy "system_info service write"
 -- Table grants
 -- ============================================================
 -- PostgREST requires the role to have table privileges in addition
--- to RLS policies. The website uses the anon key for SELECT only.
--- The laptop sync uses the service_role key, which bypasses RLS
--- but still needs explicit table grants to insert/update rows.
+-- to RLS policies. The laptop sync uses the service_role key, which
+-- bypasses RLS but still needs explicit table grants to insert/update rows.
+-- Supabase grants new tables to anon by default, so revoke that explicitly.
 
-grant usage on schema public to anon;
-grant select on public.readings to anon;
-grant select on public.system_info to anon;
+revoke all on public.readings from anon;
+revoke all on public.system_info from anon;
 
 grant usage on schema public to service_role;
 grant select, insert, update, delete on public.readings to service_role;
@@ -199,9 +194,13 @@ as $$
     order by b.bucket;
 $$;
 
+-- The function was just recreated, so its default PUBLIC/anon EXECUTE is back.
+revoke execute on function
+    public.history_buckets(double precision, double precision, integer)
+    from public, anon;
 grant execute on function
     public.history_buckets(double precision, double precision, integer)
-    to anon, authenticated, service_role;
+    to authenticated, service_role;
 
 -- A full-month aggregation scans ~1.2M rows, which can exceed the default
 -- 3s API statement timeout. Give this function a longer budget (it only
@@ -220,7 +219,7 @@ notify pgrst, 'reload schema';
 -- ============================================================
 -- Sync heartbeat + daily energy rollups
 -- ============================================================
--- Written by the laptop (service_role), read by the website (anon).
+-- Written by the laptop (service_role), read by the signed-in website.
 
 -- Single-row heartbeat: lets the site tell "inverter offline" from
 -- "laptop/cloud sync dead".
@@ -252,22 +251,17 @@ alter table public.sync_status  enable row level security;
 alter table public.daily_energy enable row level security;
 
 drop policy if exists "sync_status public read" on public.sync_status;
-create policy "sync_status public read"
-    on public.sync_status for select using (true);
 drop policy if exists "sync_status service write" on public.sync_status;
 create policy "sync_status service write"
-    on public.sync_status for all using (true) with check (true);
+    on public.sync_status for all to service_role using (true) with check (true);
 
 drop policy if exists "daily_energy public read" on public.daily_energy;
-create policy "daily_energy public read"
-    on public.daily_energy for select using (true);
 drop policy if exists "daily_energy service write" on public.daily_energy;
 create policy "daily_energy service write"
-    on public.daily_energy for all using (true) with check (true);
+    on public.daily_energy for all to service_role using (true) with check (true);
 
-grant usage on schema public to anon;
-grant select on public.sync_status  to anon;
-grant select on public.daily_energy to anon;
+revoke all on public.sync_status  from anon;
+revoke all on public.daily_energy from anon;
 
 grant select, insert, update, delete on public.sync_status  to service_role;
 grant select, insert, update, delete on public.daily_energy to service_role;

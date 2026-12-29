@@ -76,7 +76,7 @@ python cloud_sync.py
 ```
 or double-click `run_cloud_sync.bat`.
 
-This reads the inverter and uploads a row to Supabase every 2 seconds.
+This reads the inverter and uploads a row to Supabase every 10 seconds.
 
 ### 5. Hosted website (Vercel)
 
@@ -92,7 +92,8 @@ using the public anon key). No server needed on Vercel.
    (Project Settings > API).
 2. Open the SQL Editor and run the contents of `supabase/schema.sql`.
    This creates the `readings` + `system_info` tables with row-level
-   security (public read-only).
+   security. Nothing is public: the site can read only after you run
+   `supabase/auth_lockdown.sql` (see "Private hosted site" below).
 
 **B. On the laptop** (the one reading the inverter)
 1. `pip install -r requirements.txt`
@@ -101,7 +102,7 @@ using the public anon key). No server needed on Vercel.
    - `SUPABASE_SERVICE_KEY` = the **service_role** key (server-side
      only — never put this in the website)
 3. Run `python cloud_sync.py` (or `run_cloud_sync.bat`).
-   You should see a new line every 2 seconds.
+   You should see a new line every 10 seconds.
 
 **C. Deploy the website to Vercel**
 1. Push the repo to GitHub (or use `vercel` CLI).
@@ -109,8 +110,8 @@ using the public anon key). No server needed on Vercel.
 3. Framework Preset: **Other** (static). Vercel serves `web/` as-is.
 4. Deploy. The site reads from Supabase using the values in
    `web/config.js`, so edit `SUPABASE_URL` and `SUPABASE_ANON_KEY`
-   there before deploying (anon key is safe to expose — RLS only
-   allows SELECT).
+   there before deploying (anon key is safe to expose — on its own it
+   has no access to any data).
 
 ---
 
@@ -141,12 +142,13 @@ Pages:
   divided by `INVERTER_EFFICIENCY` (0.93) to turn an AC load into battery draw.
   The hosted site uses `BATTERY_CAPACITY_KWH` from `web/config.js` (or
   `system_info.battery_capacity_kwh` once the SQL is applied).
-- **History** — charts of recorded data with ranges:
-  **Seconds / Minutes / Hours / Days / All**, a combined **Overview** chart
-  (PV / load / battery / SOC), time navigation and a **date-time picker**,
-  plus **Share** (bookmarkable `?view=&t=` links) and **CSV export**. "All"
-  spans everything from the first recorded sample to now. Ranges larger than
-  a few hours are fetched through a downsampling function.
+- **History** — one large chart with tabs for power, energy, battery level,
+  panels, battery, grid and loads. Choose **Hour / Day / Week / Month / Year /
+  All**, step with the arrows, or click the date to pick one. Drag across the
+  chart to zoom (pinch on a phone); values follow the cursor or finger. In
+  **Energy**, clicking a bar opens that day or month. Totals sit below the
+  chart; averages, **CSV export** and a link to the view are under "All
+  measurements". Keys: arrows to step, `+` / `-` to zoom, `Esc` to reset.
 - **System** — system info, connection settings, register diagnostics table
 
 ## Data Logger (SQLite)
@@ -178,13 +180,12 @@ python -c "import sqlite3; c=sqlite3.connect('solis_history.db'); print(c.execut
 
 ## Full history (cloud)
 
-The cloud `readings` table keeps **every** raw row (one per ~2 s, about
-**1.2M rows/month**). Because the Supabase REST API returns at most **1000
+The cloud `readings` table holds one raw row per ~10 s (about **260k
+rows/month**; older data has one per ~2 s). Because the Supabase REST API returns at most **1000
 rows per request**, the History page cannot page through a whole month of
 raw rows. Instead, the website fetches large ranges through a Postgres
 function, `public.history_buckets(...)`, which aggregates the raw rows into
-a fixed number of time buckets in a single request. The raw data is left
-untouched, so nothing is lost.
+a fixed number of time buckets in a single request.
 
 This function is part of `supabase/schema.sql`. If the History page shows
 **"Full history needs supabase/schema.sql (history_buckets)"**, run that
@@ -209,12 +210,25 @@ The local Flask dashboard has the same rollup built in (`readings_1m` inside
 `solis_history.db`), maintained by the logger and backfilled at startup, so
 wide local History windows are equally fast.
 
-> **Storage note:** raw 2 s data is ~200 MB/month. The Supabase Free tier
-> includes 500 MB, so the database fills in roughly two months. Monitor
-> Database size in the Supabase dashboard, and either upgrade the plan or
-> reduce the sync cadence (`SYNC_INTERVAL` in `dashboard_app/cloud_sync.py`).
-> The laptop always keeps the complete raw history locally in
-> `solis_history.db`.
+### Staying inside the Supabase Free plan
+
+The Free plan includes 500 MB of database and 1 GB of logs. Every stored
+reading uses the first and every API request uses the second, so:
+
+* the laptop uploads every 10 s (`CLOUD_SYNC_INTERVAL` in `.env`; keep it at
+  20 or less, because the site calls data older than 45 s offline). It still
+  records every 2 s locally;
+* the relay queue is polled every 5 s and rule settings every 10 s;
+* an open website tab refreshes every 10 s, or every 60 s in the background;
+* `supabase/retention.sql` keeps 14 days of raw readings in the cloud and
+  deletes older ones daily. The per-minute history (`readings_1m`) is kept for
+  all dates, so long-range charts still work; old windows just have one point
+  per minute.
+
+`retention.sql` **permanently deletes** the older raw rows from Supabase. Run
+it only after deploying the current `web/` and running the current
+`supabase/rollup.sql`. The laptop always keeps the complete raw history in
+`solis_history.db`.
 
 ## Cloud sync health + daily rollups
 
@@ -271,13 +285,14 @@ website <--SELECT-- relay_status <--written by-- local monitor
   `relay_config` require the authenticated session described below; `anon`
   has no read or write access. The 3 s throttle limits command spam; the
   controller's 60 s action gap limits relay chatter.
-- `dashboard_app/relay_cloud.py` polls every 2 s, applies commands through the
+- `dashboard_app/relay_cloud.py` polls every 5 s, applies commands through the
   same `SonoffController.manual()` / `set_rule()` paths as the dashboard, and
-  publishes the result. Commands older than 5 minutes are dropped, never
+  publishes the result. A command is retried until Home Assistant confirms
+  the relay state. Commands older than 5 minutes are dropped, never
   replayed; rule settings are last-write-wins.
 - Turning ON asks for one confirming tap. Turning OFF is immediate.
 
-Latency is ~2-4 s (queue poll), not instant.
+Latency is up to ~5 s (queue poll), not instant.
 
 ## Private hosted site (6-digit PIN)
 
@@ -391,12 +406,13 @@ power data is available:
 | `solis_verified_read.py` | Clean verified-register readout (kept) |
 | `run_dashboard.py` | Web dashboard entry point (localhost) |
 | `run_server.py` | Web dashboard entry point bound to 0.0.0.0 (LAN) |
-| `cloud_sync.py` | Laptop side: push readings to Supabase (every 2s) |
+| `cloud_sync.py` | Laptop side: push readings to Supabase (every 10s) |
 | `run_cloud_sync.bat` | Launcher for cloud_sync.py |
 | `supabase/schema.sql` | Supabase tables + `history_buckets` + RLS (run first) |
 | `supabase/rollup.sql` | 1-minute rollup + `history_buckets_fast` (run once) |
 | `supabase/relay.sql` | Relay command queue + rule settings (run once) |
 | `supabase/auth_lockdown.sql` | Private-site PIN gate: `app_users` + authenticated-only RLS (run last) |
+| `supabase/retention.sql` | Keeps 14 days of raw cloud readings, deletes older ones daily (run after rollup) |
 | `supabase/lifetime.sql` | Exact lifetime totals published by the laptop (run after auth_lockdown) |
 | `web/` | **Vercel static site** (reads from Supabase) |
 | `web/config.js` | Supabase URL + anon key + shared Auth email |
@@ -412,6 +428,7 @@ power data is available:
 | `dashboard_app/sonoff.py` | Grid-control relay (SOC hysteresis via Home Assistant) |
 | `dashboard_app/relay_cloud.py` | Website relay/rule command queue |
 | `dashboard_app/access.py` | LAN gate: MAC allowlist + password fallback |
+| `tests/` | Automated tests: `python3 -m unittest discover -s tests` |
 | `dashboard_app/templates/` | Layer 4: HTML pages |
 | `dashboard_app/static/` | Layer 4: CSS + JS (incl. local Chart.js, works offline) |
 | `archive/` | Temporary Phase 1 discovery scripts |

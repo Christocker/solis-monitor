@@ -2,7 +2,7 @@
 CLOUD SYNCER — STANDALONE MODE.
 
 Reads the live inverter snapshot (via its OWN Modbus reader) and pushes
-it to a Supabase cloud database every ~2 seconds.
+it to a Supabase cloud database every ~10 seconds.
 
 NOTE: The S2-WL-ST logger allows only ONE Modbus TCP connection at a
 time. Run EITHER this standalone script OR the web dashboard, not both.
@@ -62,7 +62,6 @@ def main():
     sync_started = False
     next_tick = time.monotonic()
     while True:
-        next_tick += cs.SYNC_INTERVAL
         try:
             raw, errors = reader.get_raw_snapshot()
             identification = reader.get_identification()
@@ -73,22 +72,22 @@ def main():
                 sync_started = True
                 print(" System identity synced.")
 
-            row = cs.build_row(snapshot)
-            row["ts_unix"] = time.time()
-            row["ts_iso"] = time.strftime(
-                "%Y-%m-%d %H:%M:%S", time.localtime(row["ts_unix"])
-            )
-
-            cs.supabase_post("readings", [row], url, key)
-            print(f"  [{row['ts_iso']}] pv={row['pv_power']} "
-                  f"soc={row['battery_soc']} grid={row['grid_voltage']} "
-                  f"load={row['house_load'] or row['backup_load']}")
+            row = cs.build_upload_row(snapshot)
+            if row is None:
+                print("  inverter offline - nothing to upload")
+            else:
+                cs.supabase_post("readings", [row], url, key)
+                print(f"  [{row['ts_iso']}] pv={row['pv_power']} "
+                      f"soc={row['battery_soc']} grid={row['grid_voltage']} "
+                      f"load={row['house_load'] or row['backup_load']}")
 
         except KeyboardInterrupt:
             break
         except Exception as exc:
             print(f"  ! error: {type(exc).__name__}: {exc}")
 
+        next_tick = cs.next_deadline(
+            next_tick, cs.SYNC_INTERVAL, time.monotonic())
         delay = next_tick - time.monotonic()
         if delay > 0:
             time.sleep(delay)

@@ -148,6 +148,7 @@ async function fetchReadings(startUnix, endUnix, limit) {
 // Chunks run a couple at a time to avoid overloading the database, and a chunk
 // that still times out is split further (under a global call budget).
 const HISTORY_CHUNK_SECONDS = 24 * 3600;
+const MIN_BUCKET_SECONDS = 30;
 const HISTORY_CONCURRENCY = 2;
 const HISTORY_MAX_CALLS = 200;
 // Never split a range into more than this many chunks (a year-wide window would
@@ -204,6 +205,10 @@ async function fetchHistoryBuckets(startUnix, endUnix, buckets, onProgress) {
         }
     }
     if (!(e > s)) return await historyBucketsCall(s, e, buckets);
+
+    // The laptop uploads every ~10 s. Buckets need a few samples each, or the
+    // grid-connected time (measured between samples) comes out as zero.
+    buckets = Math.max(1, Math.min(buckets, Math.floor((e - s) / MIN_BUCKET_SECONDS)));
 
     // Cache under a stable key. For "All" (no explicit bounds) the resolved
     // max grows every second, so key it as "all" instead of by bounds.
@@ -345,9 +350,10 @@ async function fetchReadingsBounds() {
         return { min: _boundsCache.min, max: _boundsCache.max };
     }
     const base = SUPABASE_URL + "/rest/v1/readings?select=ts_unix&limit=1&order=";
-    const [minRes, maxRes] = await Promise.all([
+    const [minRes, maxRes, firstMinute] = await Promise.all([
         supabaseFetch(base + "ts_unix.asc", { headers: supabaseHeaders() }),
         supabaseFetch(base + "ts_unix.desc", { headers: supabaseHeaders() }),
+        fetchFirstRollupTs(),
     ]);
     if (!minRes.ok || !maxRes.ok) {
         const st = [minRes.ok ? null : minRes.status,
@@ -357,8 +363,23 @@ async function fetchReadingsBounds() {
     const [minRow] = await minRes.json();
     const [maxRow] = await maxRes.json();
     if (!minRow || !maxRow) return null;
-    _boundsCache = { t: Date.now(), min: minRow.ts_unix, max: maxRow.ts_unix };
-    return { min: minRow.ts_unix, max: maxRow.ts_unix };
+    const min = firstMinute == null
+        ? minRow.ts_unix : Math.min(minRow.ts_unix, firstMinute);
+    _boundsCache = { t: Date.now(), min: min, max: maxRow.ts_unix };
+    return { min: min, max: maxRow.ts_unix };
+}
+
+// Start of the per-minute history (supabase/rollup.sql). It reaches further
+// back than the raw rows, which supabase/retention.sql trims. Null if missing.
+async function fetchFirstRollupTs() {
+    try {
+        const res = await supabaseFetch(
+            SUPABASE_URL + "/rest/v1/readings_1m?select=ts_first&order=bucket_ts.asc&limit=1",
+            { headers: supabaseHeaders() });
+        if (!res.ok) return null;
+        const [row] = await res.json();
+        return row && row.ts_first != null ? row.ts_first : null;
+    } catch (e) { return null; }
 }
 
 // Same name/contract as the local build's history meta helper.
@@ -510,8 +531,9 @@ function buildSnapshot(row, sysInfo) {
     if (!row) return null;
     const connected = row.grid_voltage == null ? null : (row.grid_voltage >= 50);
     // "Online" means the cloud feed is fresh, not merely that a row exists
-    // (rows are never deleted, so presence alone would always read Online).
-    const STALE_SECONDS = 30;
+    // (old rows stay, so presence alone would always read Online). The laptop
+    // uploads every ~10 s; allow a few missed uploads.
+    const STALE_SECONDS = 45;
     const ageS = (row.ts_unix != null)
         ? Date.now() / 1000 - Number(row.ts_unix) : Infinity;
     const fresh = ageS >= 0 && ageS < STALE_SECONDS;

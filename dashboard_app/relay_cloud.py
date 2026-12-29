@@ -11,8 +11,9 @@ Safety:
     click after the laptop was offline).
   * Applying a command goes through SonoffController.manual(), so it also
     takes the automatic SOC control out of the way for the usual hold time.
-  * A failed command is retried, but is idempotent (manual() does nothing if
-    the relay is already in that state).
+  * A command counts as applied only once Home Assistant confirms the relay
+    state. Until then it is retried on every poll, up to STALE_COMMAND_S.
+  * A retry never overrides a newer button press on the local dashboard.
 """
 
 import json
@@ -23,9 +24,13 @@ from datetime import datetime, timezone
 import requests
 
 from .cloud_sync import get_credentials
+from .sonoff import MANUAL_REASON
 
-POLL_INTERVAL_S = 2.0
-STATUS_EVERY_S = 10.0
+# Every poll is a logged Supabase API request, and log volume is limited, so
+# these are no faster than the website needs (it waits 12-15 s for a change).
+POLL_INTERVAL_S = 5.0
+CONFIG_EVERY_S = 10.0
+STATUS_EVERY_S = 30.0          # changes are published at the next poll
 STALE_COMMAND_S = 300.0        # ignore a queued command older than this
 HTTP_TIMEOUT_S = 8.0
 
@@ -53,6 +58,10 @@ class RelayCloud:
         self._stop = threading.Event()
         self._thread = None
         self._last_status = 0.0
+        self._last_published = None     # state shown on the site right now
+        self._last_config = 0.0
+        self._attempt = None            # (requested_at, first try) of a command
+        self._retrying = False          # relay has not confirmed it yet
         self._last_error = None
         self._config_missing = False
         self._config_error = None
@@ -103,6 +112,17 @@ class RelayCloud:
     # ------------------------------------------------------------------
     # Work
     # ------------------------------------------------------------------
+    @staticmethod
+    def _status_key(status):
+        """The parts of the status worth publishing immediately."""
+        return tuple(status.get(k) for k in
+                     ("state", "reachable", "auto", "on_soc", "off_soc"))
+
+    def _status_due(self):
+        if time.time() - self._last_status >= STATUS_EVERY_S:
+            return True
+        return self._status_key(self._controller.status()) != self._last_published
+
     def _publish_status(self):
         status = self._controller.status()
         self._patch("relay_status", {
@@ -116,8 +136,16 @@ class RelayCloud:
             "updated_at": _now_iso(),
         })
         self._last_status = time.time()
+        self._last_published = self._status_key(status)
+
+    def _superseded(self, since):
+        """True if the relay was switched by hand after `since`."""
+        action = self._controller.status().get("last_action") or {}
+        return (action.get("reason") == MANUAL_REASON
+                and (action.get("at") or 0.0) >= since)
 
     def _apply_command(self, row):
+        self._retrying = False
         requested_at = row.get("requested_at")
         applied_at = row.get("applied_at")
         if not requested_at or requested_at == applied_at:
@@ -136,8 +164,21 @@ class RelayCloud:
             self._mark_applied(requested_at)
             return False
 
-        print(f"[relay-cloud] applying web command: {desired.upper()}")
-        self._controller.manual(desired == "on")
+        if self._attempt is None or self._attempt[0] != requested_at:
+            self._attempt = (requested_at, time.time())
+            print(f"[relay-cloud] applying web command: {desired.upper()}")
+        elif self._superseded(self._attempt[1]):
+            # Already applied (only the acknowledgement was lost), or someone
+            # pressed the local button since: do not switch again.
+            self._mark_applied(requested_at)
+            return False
+
+        result = self._controller.manual(desired == "on")
+        if not result.get("reachable") or result.get("state") != desired:
+            self._retrying = True
+            self._note_error(f"relay did not confirm {desired.upper()}; retrying")
+            return False                    # stays queued for the next poll
+
         self._mark_applied(requested_at)
         self._publish_status()
         return True
@@ -196,7 +237,10 @@ class RelayCloud:
             print(f"[relay-cloud] {message}")
             self._last_error = message
 
-    def _sync_once(self):
+    def _sync_config(self):
+        if time.time() - self._last_config < CONFIG_EVERY_S - 1.0:
+            return
+        self._last_config = time.time()
         try:
             config = self._get_config()
             self._config_missing = False
@@ -218,11 +262,14 @@ class RelayCloud:
                     print(f"[relay-cloud] {message}")
                     self._config_error = message
 
+    def _sync_once(self):
+        self._sync_config()
+
         row = self._get_command()
         if row:
             self._apply_command(row)
 
-        if time.time() - self._last_status >= STATUS_EVERY_S:
+        if self._status_due():
             self._publish_status()
 
     def _loop(self):
@@ -235,7 +282,8 @@ class RelayCloud:
         while not self._stop.is_set():
             try:
                 self._sync_once()
-                self._last_error = None
+                if not self._retrying:
+                    self._last_error = None
             except Exception as exc:                   # noqa: BLE001
                 self._note_error(f"{type(exc).__name__}: {exc}")
             self._stop.wait(POLL_INTERVAL_S)
