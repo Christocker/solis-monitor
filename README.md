@@ -64,7 +64,7 @@ device on the LAN can open the dashboard at
 
 Set `CLOUD_SYNC=0` in `.env` and restart the service. The dashboard, the full
 history (`solis_history.db`), alerts and the grid switch all run on the laptop.
-Nothing is sent to or read from Supabase, and the hosted site stops updating.
+Nothing is sent to or read from Supabase (the optional Ask page uses its own services), and the hosted site stops updating.
 Remove the line to turn the cloud copy back on; readings taken in between stay
 on the laptop only.
 
@@ -357,6 +357,22 @@ Run `supabase/lifetime.sql` once after `supabase/auth_lockdown.sql`. If the
 table is missing, or the laptop has not published yet, the hosted site falls
 back to integrating cloud history buckets and marks the note as **estimate**.
 
+## Ask page (AI)
+
+`/ask` answers questions such as "how long will my battery last with a 1 HP
+aircon?" or "given the weather, what can I run today?". Set `AI_API_KEY` in
+`.env` to turn it on, and `WEATHER_LAT` / `WEATHER_LON` for the solar forecast.
+
+- `forecast.py` does all the math on the laptop: Open-Meteo sunshine, turned into
+  watts with this system's own last two weeks, the usual load per hour, and a
+  48-hour battery simulation down to the reserve.
+- `assistant.py` lets the AI ask for those numbers and explain them. It cannot
+  switch anything.
+- What leaves the laptop: the AI service gets the conversation, live readings,
+  the forecast, the hourly usual load and five daily totals. Open-Meteo gets the
+  location. This also applies with `CLOUD_SYNC=0`.
+- Appliance watts are typical values unless the question gives them.
+
 ## Access control (LAN)
 
 The local dashboard is gated by MAC allowlist with a password fallback:
@@ -443,6 +459,8 @@ power data is available:
 | `dashboard_app/cloud_sync.py` | Supabase uploader, heartbeat, daily energy |
 | `dashboard_app/sonoff.py` | Grid-control relay (SOC hysteresis via Home Assistant) |
 | `dashboard_app/relay_cloud.py` | Website relay/rule command queue |
+| `dashboard_app/forecast.py` | Solar forecast + battery simulation |
+| `dashboard_app/assistant.py` | Ask page: AI service + battery tool |
 | `dashboard_app/access.py` | LAN gate: MAC allowlist + password fallback |
 | `tests/` | Automated tests: `python3 -m unittest discover -s tests` |
 | `dashboard_app/templates/` | Layer 4: HTML pages |

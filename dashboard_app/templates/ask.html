@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Ask — Solis Monitor{% endblock %}
+{% block nav_ask %}active{% endblock %}
+{% block tab_ask %}active{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ask.css') }}">
+<header class="page-header">
+    <h1>Ask</h1>
+    <button type="button" class="ask-clear" id="ask-clear" hidden>Clear</button>
+</header>
+
+{% if enabled %}
+<div class="ask">
+    <div class="ask-log" id="ask-log" role="log" aria-live="polite"></div>
+    <div class="ask-ideas" id="ask-ideas">
+        <button type="button">Given the weather, what can I run today?</button>
+        <button type="button">How long will my battery last if I turn on my 1 HP aircon?</button>
+        <button type="button">Can I use the aircon from 9 PM to 6 AM tonight?</button>
+        <button type="button">When is the best time to do laundry and iron?</button>
+    </div>
+    <form class="ask-form" id="ask-form">
+        <input id="ask-input" type="text" maxlength="500" autocomplete="off" enterkeyhint="send"
+               placeholder="Ask about your battery or appliances" aria-label="Your question">
+        <button type="submit" id="ask-send" aria-label="Send">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        </button>
+    </form>
+    <p class="ask-note">Estimates, worked out on this laptop. Your question and a summary of your power use go to an AI service to write the answer.{% if weather %} Weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>.{% endif %}</p>
+</div>
+{% else %}
+<section class="card"><p>To use this page, add <code>AI_API_KEY</code> to the <code>.env</code> file on the laptop and restart the monitor.</p></section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if enabled %}<script src="{{ url_for('static', filename='js/ask.js') }}"></script>{% endif %}
+{% endblock %}

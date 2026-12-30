@@ -33,6 +33,9 @@
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
         </symbol>
+        <symbol id="i-ask" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 11.500a8.500 8.500 0 0 1-12.400 7.500L3 21l2-5.600A8.500 8.500 0 1 1 21 11.500z"/>
+        </symbol>
         <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="4"/>
             <line x1="12" y1="2" x2="12" y2="4"/>
@@ -80,6 +83,9 @@
                 <a href="/history" class="nav-link {% block nav_history %}{% endblock %}"><i class="nav-pill"></i>
                     <svg aria-hidden="true" focusable="false"><use href="#i-chart"/></svg><span>History</span>
                 </a>
+                <a href="/ask" class="nav-link {% block nav_ask %}{% endblock %}"><i class="nav-pill"></i>
+                    <svg aria-hidden="true" focusable="false"><use href="#i-ask"/></svg><span>Ask</span>
+                </a>
                 <a href="/system" class="nav-link {% block nav_system %}{% endblock %}"><i class="nav-pill"></i>
                     <svg aria-hidden="true" focusable="false"><use href="#i-gear"/></svg><span>System</span>
                 </a>
@@ -97,6 +103,7 @@
     <nav class="tab-bar">
         <a href="/" class="tab-link {% block tab_dashboard %}{% endblock %}" aria-label="Dashboard"><i class="nav-pill"></i><svg aria-hidden="true" focusable="false"><use href="#i-home"/></svg><span>Dashboard</span></a>
         <a href="/history" class="tab-link {% block tab_history %}{% endblock %}" aria-label="History"><i class="nav-pill"></i><svg aria-hidden="true" focusable="false"><use href="#i-chart"/></svg><span>History</span></a>
+        <a href="/ask" class="tab-link {% block tab_ask %}{% endblock %}" aria-label="Ask"><i class="nav-pill"></i><svg aria-hidden="true" focusable="false"><use href="#i-ask"/></svg><span>Ask</span></a>
         <a href="/system" class="tab-link {% block tab_system %}{% endblock %}" aria-label="System"><i class="nav-pill"></i><svg aria-hidden="true" focusable="false"><use href="#i-gear"/></svg><span>System</span></a>
     </nav>
 

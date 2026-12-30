@@ -124,6 +124,19 @@ SONOFF_EVAL_INTERVAL = float(os.environ.get("SONOFF_EVAL_INTERVAL", "5"))
 SONOFF_MIN_ACTION_GAP = float(os.environ.get("SONOFF_MIN_ACTION_GAP", "60"))
 SONOFF_STALE_S = float(os.environ.get("SONOFF_STALE_S", "60"))
 
+# --- Ask page (AI + weather) ------------------------------------------------
+# Off until AI_API_KEY is set. Works with any "chat completions" service.
+AI_API_KEY = os.environ.get("AI_API_KEY", "").strip()
+AI_BASE_URL = (os.environ.get("AI_BASE_URL", "").strip()
+               or "https://api.groq.com/openai/v1").rstrip("/")
+AI_MODEL = os.environ.get("AI_MODEL", "").strip() or "openai/gpt-oss-120b"
+# Location for the Open-Meteo forecast. Two decimals is about 1 km. Without it
+# the solar estimate uses the average of recent days.
+WEATHER_LAT = float(os.environ["WEATHER_LAT"]) if os.environ.get("WEATHER_LAT") else None
+WEATHER_LON = float(os.environ["WEATHER_LON"]) if os.environ.get("WEATHER_LON") else None
+# The most the inverter can supply at once (S6-EH1P6K = 6 kW).
+INVERTER_MAX_W = int(os.environ.get("INVERTER_MAX_W", "6000"))
+
 # --- Dashboard access ------------------------------------------------------
 # MAC allowlist: listed devices get straight in; anything else must enter the
 # password. Format: aa:bb:cc:dd:ee:ff, comma separated. Empty = password for

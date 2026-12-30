@@ -32,6 +32,8 @@ from . import relay_cloud
 from . import access
 from . import delivery
 from . import lifetime
+from . import assistant
+from . import forecast
 
 # Grid-control relay (SONOFF MINIR4 through Home Assistant). The SOC provider
 # is wired up in create_app() so this module stays import-safe.
@@ -265,6 +267,56 @@ def _current_snapshot():
     return snapshot
 
 
+def _value(section, key):
+    field = (section or {}).get(key) or {}
+    return field.get("value") if field.get("state") == "available" else None
+
+
+_days_cache = {}
+
+
+def _recent_days(count=5):
+    """One line per finished day; a finished day never changes."""
+    lt, out = time.localtime(), []
+    for back in range(count, 0, -1):
+        start = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday - back, 0, 0, 0, 0, 0, -1))
+        if start not in _days_cache:
+            e = data_logger.logger.energy_summary(start, start + 86400)
+            _days_cache[start] = (e["solar"], e["consumption"]) if e["samples"] else None
+        if _days_cache[start]:
+            out.append("- {}: solar {:.1f} kWh, house {:.1f} kWh".format(
+                time.strftime("%A %d %b", time.localtime(start)), *_days_cache[start]))
+    for old in [k for k in _days_cache if k < time.time() - 10 * 86400]:
+        _days_cache.pop(old, None)
+    return out
+
+
+def _answer(messages):
+    """Collect what the assistant needs from the same snapshot the page shows."""
+    snap = _current_snapshot()
+    battery, system = snap.get("battery"), snap.get("system") or {}
+    soc, capacity = _value(battery, "soc"), _value(battery, "capacity_kwh")
+    if not system.get("online") or soc is None:
+        raise assistant.AskError("The inverter isn't sending data right now, so I can't work anything out.")
+    if not capacity:
+        raise assistant.AskError("The battery size is still being measured. Try again in a minute.")
+    load, solar = _value(snap.get("load"), "power"), _value(snap.get("solar"), "power")
+    power, relay = _value(battery, "power"), snap.get("sonoff") or {}
+    auto = relay.get("auto") and relay.get("reachable")
+    outlook = forecast.Outlook(data_logger.logger, soc, capacity, load,
+                               relay.get("on_soc") if auto else None)
+    watts = lambda v: "unknown" if v is None else f"{v:.0f}"
+    live = {
+        "battery": "power unknown" if power is None else "idle" if abs(power) <= 20
+                   else f"{'charging' if power < 0 else 'supplying'} at {abs(power):.0f} W",
+        "solar": watts(solar), "load": watts(load),
+        "grid": "connected" if (snap.get("grid") or {}).get("connected") else "off",
+        "switch": (f"The grid switch turns the grid on by itself at {relay['on_soc']:g}%." if auto
+                   else "The automatic grid switch is off, so the house could lose power after that."),
+    }
+    return assistant.ask(messages, outlook, live, _recent_days())
+
+
 def _sonoff_soc():
     """(soc %, data timestamp) for the relay controller.
 
@@ -325,6 +377,21 @@ def create_app():
     @app.route("/system")
     def system():
         return render_template("system.html")
+
+    @app.route("/ask")
+    def ask():
+        return render_template("ask.html", enabled=assistant.enabled(),
+                               weather=forecast.WEATHER_LAT is not None)
+
+    @app.route("/api/ask", methods=["POST"])
+    def api_ask():
+        if not assistant.enabled():
+            return jsonify({"error": "Add AI_API_KEY to .env and restart to use this page."}), 503
+        body = request.get_json(silent=True)
+        try:
+            return jsonify(_answer(body.get("messages") if isinstance(body, dict) else None))
+        except assistant.AskError as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.route("/api/status")
     def api_status():
