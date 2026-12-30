@@ -35,6 +35,35 @@ class ForecastTest(unittest.TestCase):
         self.assertIsNone(run["empty_at"])
         self.assertEqual(run["soc_at"](NOON + 86400), 100)
 
+    def test_when_full(self):                   # 1 kW house, 10 kWh, 50% to 99.5%
+        sunny = outlook(solar=lambda hr: 4000 if 8 <= hr < 17 else 0)
+        surplus = (4000 - 1000 / 0.93) * 0.97 / 1000
+        day, soc, ts = sunny.charge_peaks(sunny.simulate())[0]
+        self.assertEqual((day, soc >= forecast.FULL_SOC), ("today", True))
+        self.assertAlmostEqual((ts - NOON) / 3600, 4.95 / surplus, delta=0.2)
+        text = assistant.charging(sunny, sunny.simulate())
+        self.assertRegex(text["today"], r"^full at 1:\d\d PM, 1h \d+m from now$")
+        self.assertRegex(text["tomorrow"], r"^full at .* AM tomorrow|^full at .* PM tomorrow")
+        slower, shown = assistant.battery_forecast(sunny, [{"name": "Aircon", "watts": 1000}])
+        self.assertRegex(slower["when_full_with_them"]["today"], "^full at 2:")
+        self.assertIn("Full today", [s["label"] for s in shown])
+
+    def test_when_not_full(self):
+        weak = outlook(solar=lambda hr: 2000 if 8 <= hr < 17 else 0)
+        self.assertRegex(assistant.charging(weak, weak.simulate())["today"], r"^NOT full; highest is 9\d% at 5:00 PM")
+        _, shown = assistant.battery_forecast(weak, [])
+        self.assertRegex({s["label"]: s["value"] for s in shown}["Highest today"], r"^9\d% at 5:00 PM")
+        dark = outlook()
+        self.assertIn("no more charging", assistant.charging(dark, dark.simulate())["today"])
+        full = outlook(soc=100)
+        self.assertEqual(assistant.charging(full, full.simulate())["today"], "already full now")
+
+    def test_current_hour_uses_the_live_solar_reading(self):
+        with mock.patch.object(forecast, "hourly_history", return_value=[]), \
+                mock.patch.object(forecast, "weather", return_value=None):
+            o = forecast.Outlook(None, 50, 10.0, 1000.0, 8, now=NOON, solar_w=4000.0)
+        self.assertEqual([h["solar"] for h in o.hours[:2]], [4000, 0])
+
     def test_appliance_only_counts_while_it_runs(self):
         run = outlook(load=100).simulate([(2000, NOON + 3600, NOON + 5400)])
         self.assertAlmostEqual(run["soc_at"](NOON + 5400), 50 - (1000 + 150) / 0.93 / 100, delta=0.2)
@@ -111,6 +140,14 @@ class AssistantTest(unittest.TestCase):
         self.assertIn("With Aircon (1000 W)", facts)
         sent = json.loads(self.post.call_args.kwargs["json"]["messages"][-2]["content"])
         self.assertIn("runs down to 10%", sent["battery_with_them"])
+
+    def test_the_ai_is_told_when_the_battery_is_full(self):
+        self.post.side_effect = [reply("ok")]
+        assistant.ask([{"role": "user", "content": "What time will my battery be full?"}],
+                      outlook(solar=4000), LIVE, [])
+        told = self.post.call_args.kwargs["json"]["messages"][0]["content"]
+        self.assertRegex(told, r"WHEN FULL.*\n- today: full at 1:\d\d PM")
+        self.assertRegex(told, r"- 2:00 PM: solar 4000 W, HOUSE 1000 W, battery 100%")
 
     def test_bad_tool_input_is_answered_not_raised(self):
         for bad in ("not json", {}, {"appliances": [{"name": "x", "watts": -5}]}, {"appliances": ["x"]},

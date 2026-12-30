@@ -25,6 +25,7 @@ HISTORY_DAYS = 14
 STEP_S = 600
 HORIZON_S = 48 * 3600
 CHARGE_EFFICIENCY = 0.97
+FULL_SOC = 99.5
 SPARE_SOC = 20            # "spare" power never takes the battery below this
 _WEATHER_TTL = 1800.0
 _WEATHER_RETRY = 120.0
@@ -119,7 +120,7 @@ def _solar_per_sun(history, wx):
 class Outlook:
     """Expected solar and house load from now on, plus the battery's state."""
 
-    def __init__(self, logger, soc, capacity_kwh, load_w, floor_soc, now=None):
+    def __init__(self, logger, soc, capacity_kwh, load_w, floor_soc, now=None, solar_w=None):
         self.now = time.time() if now is None else now
         self.soc = float(soc)
         self.capacity = float(capacity_kwh)
@@ -146,6 +147,8 @@ class Outlook:
                                "rain": w.get("rain"), "temp": w.get("temp")})
         if load_w is not None:
             self.hours[0]["load"] = load_w      # what is on right now
+        if solar_w is not None:
+            self.hours[0]["solar"] = min(max(0.0, solar_w), INVERTER_MAX_W)
 
     def _at(self, ts):
         return self.hours[min(len(self.hours) - 1, int((ts - self.hours[0]["t"]) // 3600))]
@@ -154,7 +157,7 @@ class Outlook:
         """Step the battery forward. extras: [(watts, start_ts, end_ts)].
 
         Returns empty_at (None if it never runs down), lowest SOC and when,
-        the highest total load, and `soc_at(ts)`.
+        the highest total load, `soc_at(ts)`, and the whole track.
         """
         end = min(until or self.now + HORIZON_S, self.now + HORIZON_S)
         ts, soc = self.now, self.soc
@@ -175,8 +178,22 @@ class Outlook:
             soc = max(self.floor, soc) if empty else soc
             track.append((ts, soc))
         low_ts, low = min(track, key=lambda p: p[1])
-        return {"empty_at": empty, "lowest": low, "lowest_at": low_ts, "peak_w": peak,
+        return {"empty_at": empty, "lowest": low, "lowest_at": low_ts, "peak_w": peak, "track": track,
                 "soc_at": lambda x: min(track, key=lambda p: abs(p[0] - x))[1]}
+
+    def charge_peaks(self, run):
+        """[(day, SOC, when)] for today and tomorrow: when the battery is first
+        full, or its highest level on a day it doesn't get there."""
+        lt, out = time.localtime(self.now), []
+        midnight = [time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + d, 0, 0, 0, 0, 0, -1))
+                    for d in range(3)]
+        for day, a, b in zip(("today", "tomorrow"), midnight, midnight[1:]):
+            points = [(ts, soc) for ts, soc in run["track"] if a <= ts < b]
+            if points:
+                ts, soc = next((p for p in points if p[1] >= FULL_SOC),
+                               max(points, key=lambda p: p[1]))
+                out.append((day, soc, ts))
+        return out
 
     def battery_only_hours(self, extra_w=0.0):
         """No sun at all: the same sum the dashboard shows."""

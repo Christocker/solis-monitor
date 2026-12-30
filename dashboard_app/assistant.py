@@ -15,7 +15,7 @@ import time
 import requests
 
 from .config import AI_API_KEY, AI_BASE_URL, AI_MODEL, INVERTER_MAX_W
-from .forecast import HORIZON_S, SPARE_SOC
+from .forecast import FULL_SOC, HORIZON_S, SPARE_SOC
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +41,8 @@ TOOL = {"type": "function", "function": {
     "name": "battery_forecast",
     "description": "Works out what the battery does when appliances run on top of the "
                    "house's usual use, including expected solar. Use it for every "
-                   "question about how long, whether it lasts, or whether something can run.",
+                   "question about how long, whether it lasts, whether something can run, or "
+                   "when the battery is full while an appliance runs.",
     "parameters": {"type": "object", "required": ["appliances"], "properties": {
         "appliances": {"type": "array", "maxItems": 6, "items": {
             "type": "object", "required": ["name", "watts"], "properties": {
@@ -86,6 +87,20 @@ def _start_ts(value, now):
     return max(ts, now)
 
 
+def charging(outlook, run):
+    """{"today": "full at about 1:20 PM, 1h 30m from now", "tomorrow": ...}"""
+    now, out = outlook.now, {}
+    for day, soc, ts in outlook.charge_peaks(run):
+        if soc >= FULL_SOC:
+            out[day] = ("already full now" if ts <= now else
+                        f"full at {clock(ts, now)}, {duration((ts - now) / 3600)} from now")
+        elif ts <= now:
+            out[day] = f"NOT full; no more charging expected, highest is {soc:.0f}% now"
+        else:
+            out[day] = f"NOT full; highest is {soc:.0f}% at {clock(ts, now)}"
+    return out
+
+
 def battery_forecast(outlook, appliances):
     """(facts for the AI, the same facts for the page)."""
     if not isinstance(appliances, list) or len(appliances) > 6:
@@ -109,6 +124,7 @@ def battery_forecast(outlook, appliances):
         "battery_with_them": when(run),
         "battery_without_them": when(base),
         "lowest_battery": f"{run['lowest']:.0f}% at {clock(run['lowest_at'], now)}",
+        "when_full_with_them": charging(outlook, run),
         "highest_total_load_w": round(run["peak_w"]),
         "inverter_limit_w": INVERTER_MAX_W,
         "overloads_inverter": run["peak_w"] > INVERTER_MAX_W,
@@ -118,6 +134,10 @@ def battery_forecast(outlook, appliances):
               "Lasts over 48h" if not run["empty_at"] else
               f"{duration((run['empty_at'] - now) / 3600)}, until {clock(run['empty_at'], now)}"),
              ("Lowest battery", facts["lowest_battery"])]
+    for day, soc, ts in outlook.charge_peaks(run)[:1]:
+        if ts > now:
+            shown.append(("Full today" if soc >= FULL_SOC else "Highest today",
+                          clock(ts, now) if soc >= FULL_SOC else f"{soc:.0f}% at {clock(ts, now)}"))
     running_now = sum(w for w, a, _b in extras if a <= now)
     alone = outlook.battery_only_hours(running_now)
     if alone is not None:
@@ -137,6 +157,7 @@ def battery_forecast(outlook, appliances):
 
 def instructions(outlook, live, days):
     now = outlook.now
+    base = outlook.simulate()
     hours = []
     for h in outlook.hours[:34]:        # enough for tomorrow's sun; short on purpose
         if time.localtime(h["t"]).tm_hour % (2 if h["solar"] >= 20 else 6):
@@ -144,7 +165,8 @@ def instructions(outlook, live, days):
         sky = "".join(f", {label} {h[key]:.0f}{unit}" for key, label, unit in
                       (("cloud", "cloud", "%"), ("rain", "rain chance", "%"), ("temp", "", "C"))
                       if h[key] is not None)
-        hours.append(f"- {clock(h['t'], now)}: solar {h['solar']:.0f} W, HOUSE {h['load']:.0f} W{sky}")
+        hours.append(f"- {clock(h['t'], now)}: solar {h['solar']:.0f} W, HOUSE {h['load']:.0f} W, "
+                     f"battery {base['soc_at'](max(h['t'], now)):.0f}%{sky}")
     spare = [f"- {w['name']} ({clock(w['start'], now)} to {clock(w['end'], now)}): "
              + (f"up to {w['spare_w']} W extra the whole time" if w["spare_w"] >= 100
                 else "nothing to spare")
@@ -155,6 +177,7 @@ It is {time.strftime('%A %d %B %Y', time.localtime(now))}, {clock(now, now)}.
 
 RULES
 - Never do your own battery math. Call battery_forecast for how long, whether it lasts, or whether something can run. Copy its times and percentages exactly, and add no other claim about the battery level.
+- For when the battery is full, or its level at some time, with usual use: answer from WHEN FULL and EXPECTED HOURS, without battery_forecast. If it is NOT full that day, say so with the highest level, then give the next day's line. Full times are usually right within half an hour, later if clouds come; say that briefly. With an appliance running, use when_full_with_them and include the highest level if it is NOT full.
 - When they don't give watts, use TYPICAL WATTS and say the number you assumed. For an aircon of unknown type, use the ordinary (non-inverter) number and say an inverter type lasts longer.
 - Only when asked what to run or when: use SPARE POWER and name two or three things a person chooses to run (aircon, laundry, ironing, water pump, cooking) that fit under it, with the best time. Never suggest the refrigerator, lights, wifi or other things that are always on; HOUSE already includes them. If something needs more watts than the spare amount but only runs briefly, check it with battery_forecast first. The amounts are for everything together and each line assumes the others aren't used. Mention the weather in a few words.
 - Start with the verdict when there is one, and never contradict it.
@@ -171,6 +194,9 @@ RIGHT NOW
 - Battery {outlook.soc:.0f}% of {outlook.capacity:.1f} kWh, {live['battery']}
 - Solar {live['solar']} W, house {live['load']} W, grid {live['grid']}
 - The inverter can supply {INVERTER_MAX_W} W in total
+
+WHEN FULL (with usual use and the expected sun)
+{chr(10).join(f"- {day}: {text}" for day, text in charging(outlook, base).items())}
 
 SPARE POWER (for suggestions only; already leaves {SPARE_SOC}% in the battery the next morning)
 {chr(10).join(spare) or '- none'}

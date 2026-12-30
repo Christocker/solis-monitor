@@ -304,7 +304,7 @@ def _answer(messages):
     power, relay = _value(battery, "power"), snap.get("sonoff") or {}
     auto = relay.get("auto") and relay.get("reachable")
     outlook = forecast.Outlook(data_logger.logger, soc, capacity, load,
-                               relay.get("on_soc") if auto else None)
+                               relay.get("on_soc") if auto else None, solar_w=solar)
     watts = lambda v: "unknown" if v is None else f"{v:.0f}"
     live = {
         "battery": "power unknown" if power is None else "idle" if abs(power) <= 20
