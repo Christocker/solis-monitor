@@ -34,6 +34,7 @@ from . import delivery
 from . import lifetime
 from . import assistant
 from . import forecast
+from . import records
 
 # Grid-control relay (SONOFF MINIR4 through Home Assistant). The SOC provider
 # is wired up in create_app() so this module stays import-safe.
@@ -272,25 +273,6 @@ def _value(section, key):
     return field.get("value") if field.get("state") == "available" else None
 
 
-_days_cache = {}
-
-
-def _recent_days(count=5):
-    """One line per finished day; a finished day never changes."""
-    lt, out = time.localtime(), []
-    for back in range(count, 0, -1):
-        start = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday - back, 0, 0, 0, 0, 0, -1))
-        if start not in _days_cache:
-            e = data_logger.logger.energy_summary(start, start + 86400)
-            _days_cache[start] = (e["solar"], e["consumption"]) if e["samples"] else None
-        if _days_cache[start]:
-            out.append("- {}: solar {:.1f} kWh, house {:.1f} kWh".format(
-                time.strftime("%A %d %b", time.localtime(start)), *_days_cache[start]))
-    for old in [k for k in _days_cache if k < time.time() - 10 * 86400]:
-        _days_cache.pop(old, None)
-    return out
-
-
 def _answer(messages):
     """Collect what the assistant needs from the same snapshot the page shows."""
     snap = _current_snapshot()
@@ -314,7 +296,7 @@ def _answer(messages):
         "switch": (f"The grid switch turns the grid on by itself at {relay['on_soc']:g}%." if auto
                    else "The automatic grid switch is off, so the house could lose power after that."),
     }
-    return assistant.ask(messages, outlook, live, _recent_days())
+    return assistant.ask(messages, outlook, live, records.Records(data_logger.logger))
 
 
 def _sonoff_soc():

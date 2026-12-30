@@ -2,7 +2,8 @@
 Ask page: questions about the battery, the weather and appliances.
 
 The AI understands the question and explains the answer. Every number is worked
-out by forecast.py on this laptop; the AI asks for it through a tool. It gets no
+out on this laptop by forecast.py (what will happen) and records.py (what
+happened); the AI asks for it through a tool. It gets no
 way to change anything, the grid switch included, and is never told the location.
 """
 
@@ -51,6 +52,23 @@ TOOL = {"type": "function", "function": {
                 "start": {"type": ["string", "null"], "description": "HH:MM, 24-hour; null = now"},
                 "hours": {"type": ["number", "null"], "description": "how long it runs; null = keeps running"},
             }}}}},
+}}
+
+
+HISTORY_TOOL = {"type": "function", "function": {
+    "name": "look_up_history",
+    "description": "Looks up what was recorded: solar, house use, battery and grid for any past "
+                   "period, with totals, average day, best and worst days and peaks. Use it for "
+                   "every question about the past that RECORDED HISTORY doesn't already answer. "
+                   "Call it once per period to compare two periods.",
+    "parameters": {"type": "object", "required": ["from", "to"], "properties": {
+        "from": {"type": "string", "description": "first day, YYYY-MM-DD"},
+        "to": {"type": "string", "description": "last day, YYYY-MM-DD, included"},
+        "group_by": {"type": ["string", "null"], "enum": ["total", "day", "week", "month", "hour", None],
+                     "description": "also list each day, week or month, or the average for each hour of the day"},
+        "from_hour": {"type": ["integer", "null"], "description": "only count from this hour, 0-23, e.g. 18 for nights"},
+        "to_hour": {"type": ["integer", "null"], "description": "up to this hour, 1-24, e.g. 6 for nights"},
+    }},
 }}
 
 
@@ -155,7 +173,7 @@ def battery_forecast(outlook, appliances):
     return facts, [{"label": k, "value": v} for k, v in shown]
 
 
-def instructions(outlook, live, days):
+def instructions(outlook, live, history):
     now = outlook.now
     base = outlook.simulate()
     hours = []
@@ -178,6 +196,9 @@ It is {time.strftime('%A %d %B %Y', time.localtime(now))}, {clock(now, now)}.
 RULES
 - Never do your own battery math. Call battery_forecast for how long, whether it lasts, or whether something can run. Copy its times and percentages exactly, and add no other claim about the battery level.
 - For when the battery is full, or its level at some time, with usual use: answer from WHEN FULL and EXPECTED HOURS, without battery_forecast. If it is NOT full that day, say so with the highest level, then give the next day's line. Full times are usually right within half an hour, later if clouds come; say that briefly. With an appliance running, use when_full_with_them and include the highest level if it is NOT full.
+- For the past (yesterday, last week, a month, records, averages, comparing periods): answer from RECORDED HISTORY, or call look_up_history. Copy its numbers. The only math you may do is the difference between two of them, or kWh times a price they gave you. Mention its notes when they matter. Compare an unfinished month or week by its average day, not its total. For "week" use the dates given there.
+- Only the whole house is recorded, not single appliances. Say so when asked what one appliance used.
+- Use the history to put an answer in context when it helps, for example more or less sun than an average day.
 - When they don't give watts, use TYPICAL WATTS and say the number you assumed. For an aircon of unknown type, use the ordinary (non-inverter) number and say an inverter type lasts longer.
 - Only when asked what to run or when: use SPARE POWER and name two or three things a person chooses to run (aircon, laundry, ironing, water pump, cooking) that fit under it, with the best time. Never suggest the refrigerator, lights, wifi or other things that are always on; HOUSE already includes them. If something needs more watts than the spare amount but only runs briefly, check it with battery_forecast first. The amounts are for everything together and each line assumes the others aren't used. Mention the weather in a few words.
 - Start with the verdict when there is one, and never contradict it.
@@ -204,8 +225,8 @@ SPARE POWER (for suggestions only; already leaves {SPARE_SOC}% in the battery th
 EXPECTED HOURS ({'from the weather forecast' if outlook.uses_weather else 'average of recent days; no weather forecast right now'})
 {chr(10).join(hours)}
 
-LAST DAYS
-{chr(10).join(days) or '- none'}
+RECORDED HISTORY
+{chr(10).join(history)}
 
 TYPICAL WATTS (average while running)
 - aircon 0.5 HP 450, inverter type 250; 1 HP 800, inverter type 450; 1.5 HP 1200, inverter type 700; 2 HP 1600, inverter type 950
@@ -263,7 +284,7 @@ def plain(text):
 def _chat(messages, tools, retry=True):
     body = {"model": AI_MODEL, "messages": messages, "temperature": 0.2, "max_tokens": 700}
     if tools:
-        body.update(tools=[TOOL], tool_choice="auto")
+        body.update(tools=[TOOL, HISTORY_TOOL], tool_choice="auto")
     if "gpt-oss" in AI_MODEL:
         body["reasoning_effort"] = "low"
     try:
@@ -300,7 +321,7 @@ def _allow():
     return True
 
 
-def ask(messages, outlook, live, days):
+def ask(messages, outlook, live, records):
     """{"answer": text, "facts": [{"label", "value"}]}"""
     turns = clean_turns(messages)
     if not _busy.acquire(timeout=20):
@@ -309,9 +330,9 @@ def ask(messages, outlook, live, days):
         if not _allow():
             raise AskError("That's a lot of questions. Wait a few minutes and try again.")
         reply_in = language(turns[-1]["content"])
-        chat = [{"role": "system", "content": instructions(outlook, live, days)
+        chat = [{"role": "system", "content": instructions(outlook, live, records.summary())
                  + f"\n\nAnswer in {reply_in}."}, *turns]
-        shown = []
+        forecast_facts, history_facts = [], []
         for round_no in range(MAX_ROUNDS):
             reply = _chat(chat, tools=round_no < MAX_ROUNDS - 1)
             calls = reply.get("tool_calls") or []
@@ -319,12 +340,16 @@ def ask(messages, outlook, live, days):
                 text = plain(reply.get("content") or "")
                 if not text:
                     raise AskError("The AI sent an empty answer. Try asking again.")
-                return {"answer": text, "facts": shown}
+                return {"answer": text, "facts": forecast_facts + history_facts[:10]}
             chat.append({"role": "assistant", "content": reply.get("content") or "", "tool_calls": calls})
             for call in calls[:4]:
                 try:
                     args = json.loads(call["function"]["arguments"])
-                    result, shown = battery_forecast(outlook, args["appliances"])
+                    if call["function"]["name"] == "look_up_history":
+                        result, facts = records.look_up(args)
+                        history_facts += facts
+                    else:
+                        result, forecast_facts = battery_forecast(outlook, args["appliances"])
                 except (ValueError, KeyError, TypeError, AttributeError) as exc:
                     result = {"error": f"bad request: {exc}"}
                 chat.append({"role": "tool", "tool_call_id": call.get("id"),

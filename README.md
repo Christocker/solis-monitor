@@ -366,10 +366,13 @@ aircon?" or "given the weather, what can I run today?". Set `AI_API_KEY` in
 - `forecast.py` does all the math on the laptop: Open-Meteo sunshine, turned into
   watts with this system's own last two weeks, the usual load per hour, and a
   48-hour battery simulation down to the reserve.
+- `records.py` adds up the recorded history for any period: totals, average day,
+  best and worst days, peaks, and lists by day, week, month or hour of the day.
 - `assistant.py` lets the AI ask for those numbers and explain them. It cannot
   switch anything.
 - What leaves the laptop: the AI service gets the conversation, live readings,
-  the forecast, the hourly usual load and five daily totals. Open-Meteo gets the
+  the forecast, the hourly usual load, recent daily and monthly totals, and the
+  totals of any period a question is about. Open-Meteo gets the
   location. This also applies with `CLOUD_SYNC=0`.
 - Appliance watts are typical values unless the question gives them.
 
@@ -460,7 +463,8 @@ power data is available:
 | `dashboard_app/sonoff.py` | Grid-control relay (SOC hysteresis via Home Assistant) |
 | `dashboard_app/relay_cloud.py` | Website relay/rule command queue |
 | `dashboard_app/forecast.py` | Solar forecast + battery simulation |
-| `dashboard_app/assistant.py` | Ask page: AI service + battery tool |
+| `dashboard_app/records.py` | Ask page: totals and averages from recorded history |
+| `dashboard_app/assistant.py` | Ask page: AI service + battery and history tools |
 | `dashboard_app/access.py` | LAN gate: MAC allowlist + password fallback |
 | `tests/` | Automated tests: `python3 -m unittest discover -s tests` |
 | `dashboard_app/templates/` | Layer 4: HTML pages |
